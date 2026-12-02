@@ -74,6 +74,10 @@ class assign_submission {
         'error_needsreview_generic',
         // The student is no longer active in the activity: retrying cannot change that.
         'error_student_inactive',
+        // The AI response does not fit the grading definition: retrying the review only spends
+        // another AI request on the same mismatch, so the teacher must act on it.
+        'error_guidemismatch',
+        'error_rubricmismatch',
     ];
 
     /**
