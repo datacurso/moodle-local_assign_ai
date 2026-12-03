@@ -128,9 +128,71 @@ final class backup_restore_test extends \advanced_testcase {
      *
      * @param \stdClass $course The course to back up.
      * @param bool $userdata Whether user data is included in the backup and the restore.
+     * @param int[] $excludedcmids Course module ids of the backup left out of the restore.
      * @return int The id of the newly restored course.
      */
-    private function backup_and_restore(\stdClass $course, bool $userdata): int {
+    private function backup_and_restore(\stdClass $course, bool $userdata, array $excludedcmids = []): int {
+        return $this->restore_into_new_course($this->backup_course($course, $userdata), $course, $userdata, $excludedcmids);
+    }
+
+    /**
+     * Restore a backup into a brand new course.
+     *
+     * @param string $backupid The backup id returned by backup_course().
+     * @param \stdClass $course The backed up course, used to name the new course.
+     * @param bool $userdata Whether user data is restored.
+     * @param int[] $excludedcmids Course module ids of the backup left out of the restore.
+     * @return int The id of the newly restored course.
+     */
+    private function restore_into_new_course(
+        string $backupid,
+        \stdClass $course,
+        bool $userdata,
+        array $excludedcmids = []
+    ): int {
+        global $USER;
+
+        $newcourseid = \restore_dbops::create_new_course(
+            $course->fullname,
+            $course->shortname . '_r',
+            $course->category
+        );
+        $rc = new \restore_controller(
+            $backupid,
+            $newcourseid,
+            \backup::INTERACTIVE_NO,
+            \backup::MODE_GENERAL,
+            $USER->id,
+            \backup::TARGET_NEW_COURSE
+        );
+        $rc->get_plan()->get_setting('users')->set_status(\backup_setting::NOT_LOCKED);
+        $rc->get_plan()->get_setting('users')->set_value($userdata);
+        foreach ($excludedcmids as $cmid) {
+            $rc->get_plan()->get_setting('assign_' . $cmid . '_included')->set_value(false);
+        }
+
+        $this->assertTrue($rc->execute_precheck());
+
+        // Swallow any output echoed by third-party restore plugins installed on the site.
+        ob_start();
+        try {
+            $rc->execute_plan();
+        } finally {
+            ob_end_clean();
+        }
+        $rc->destroy();
+
+        return $newcourseid;
+    }
+
+    /**
+     * Back a course up into the temporary backup directory.
+     *
+     * @param \stdClass $course The course to back up.
+     * @param bool $userdata Whether user data is included in the backup.
+     * @return string The backup id, which names the backup directory.
+     */
+    private function backup_course(\stdClass $course, bool $userdata): string {
         global $CFG, $USER;
 
         // Turn off file logging, otherwise it can't delete the file (Windows).
@@ -151,34 +213,85 @@ final class backup_restore_test extends \advanced_testcase {
         $bc->execute_plan();
         $bc->destroy();
 
-        $newcourseid = \restore_dbops::create_new_course(
-            $course->fullname,
-            $course->shortname . '_r',
-            $course->category
-        );
-        $rc = new \restore_controller(
-            $backupid,
-            $newcourseid,
-            \backup::INTERACTIVE_NO,
-            \backup::MODE_GENERAL,
-            $USER->id,
-            \backup::TARGET_NEW_COURSE
-        );
-        $rc->get_plan()->get_setting('users')->set_status(\backup_setting::NOT_LOCKED);
-        $rc->get_plan()->get_setting('users')->set_value($userdata);
+        return $backupid;
+    }
 
-        $this->assertTrue($rc->execute_precheck());
+    /**
+     * Read the course.xml file of a backup, where course-level plugin data is written.
+     *
+     * @param string $backupid The backup id returned by backup_course().
+     * @return string The file contents.
+     */
+    private function read_course_xml(string $backupid): string {
+        global $CFG;
 
-        // Swallow any output echoed by third-party restore plugins installed on the site.
+        return file_get_contents($CFG->tempdir . '/backup/' . $backupid . '/course/course.xml');
+    }
+
+    /**
+     * Copy a course with the course copy feature and run the copy task.
+     *
+     * @param \stdClass $course The course to copy.
+     * @param bool $userdata Whether the copy keeps user data.
+     * @param bool $keepstudents Whether the copy keeps the student enrolments.
+     * @return int The id of the course copy.
+     */
+    private function copy_course(\stdClass $course, bool $userdata, bool $keepstudents = true): int {
+        global $DB;
+
+        $studentroleid = (int) $DB->get_field('role', 'id', ['shortname' => 'student'], MUST_EXIST);
+        $formdata = (object) [
+            'courseid' => $course->id,
+            'fullname' => 'Course copy',
+            'shortname' => $course->shortname . '_copy',
+            'category' => $course->category,
+            'visible' => 1,
+            'startdate' => $course->startdate,
+            'enddate' => 0,
+            'idnumber' => '',
+            'userdata' => $userdata ? 1 : 0,
+            'role_' . $studentroleid => $keepstudents ? $studentroleid : 0,
+        ];
+        \copy_helper::create_copy(\copy_helper::process_formdata($formdata));
+
         ob_start();
         try {
-            $rc->execute_plan();
+            $this->runAdhocTasks(\core\task\asynchronous_copy_task::class);
         } finally {
             ob_end_clean();
         }
-        $rc->destroy();
 
-        return $newcourseid;
+        return (int) $DB->get_field('course', 'id', ['shortname' => $formdata->shortname], MUST_EXIST);
+    }
+
+    /**
+     * Create a course with an enrolled student, a teacher, and a submitted attempt with an AI review.
+     *
+     * @param int $assignid Id the assignment instance is created with (see bump_assign_sequence()).
+     * @return array [course, student, teacher, assign, pending record]
+     */
+    private function create_course_with_ai_review(int $assignid): array {
+        $course = $this->getDataGenerator()->create_course();
+        $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $teacher = $this->getDataGenerator()->create_and_enrol($course, 'editingteacher');
+        $this->bump_assign_sequence($assignid, $course->id);
+        $assign = $this->create_instance($course, [
+            'name' => 'Essay',
+            'submissiondrafts' => 0,
+            'assignsubmission_onlinetext_enabled' => 1,
+        ]);
+        $this->add_submission($student, $assign, 'My essay text');
+        $submission = $assign->get_user_submission($student->id, false);
+        $this->setAdminUser();
+
+        $record = $this->create_pending_record($assign, $student, [
+            'submissionid' => (int) $submission->id,
+            'message' => 'Private AI feedback for the student',
+            'grade' => 7,
+            'usermodified' => $teacher->id,
+        ]);
+
+        return [$course, $student, $teacher, $assign, $record];
     }
 
     /**
@@ -405,5 +518,215 @@ final class backup_restore_test extends \advanced_testcase {
         $restored = $DB->get_record('local_assign_ai_pending', ['courseid' => $newcourseid], '*', MUST_EXIST);
         $this->assertEquals($newcm->id, $restored->assignmentid);
         $this->assertSame($original->assessment_guide_response, $restored->assessment_guide_response);
+    }
+
+    /**
+     * AI reviews are user data: a backup without user data must not carry them, while a backup
+     * with user data still does.
+     */
+    public function test_backup_without_user_data_leaves_out_ai_reviews(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        [$course] = $this->create_course_with_ai_review(8090);
+
+        $withoutusers = $this->read_course_xml($this->backup_course($course, false));
+        $withusers = $this->read_course_xml($this->backup_course($course, true));
+
+        $this->assertStringNotContainsString('<assign_ai_pending ', $withoutusers);
+        $this->assertStringNotContainsString('Private AI feedback for the student', $withoutusers);
+        $this->assertStringContainsString('<assign_ai_pending ', $withusers);
+        $this->assertStringContainsString('Private AI feedback for the student', $withusers);
+    }
+
+    /**
+     * Restoring a backup that carries AI reviews without restoring user data must not create AI
+     * reviews for students who are not part of the restored course; the AI configuration of the
+     * assignment is still restored.
+     */
+    public function test_restore_without_user_data_skips_ai_reviews(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        [$course, , , $assign, $record] = $this->create_course_with_ai_review(8110);
+        $DB->set_field('local_assign_ai_config', 'autograde', 1, ['assignmentid' => $assign->get_instance()->id]);
+
+        // The backup carries user data (so it carries the AI review); the restore leaves it out.
+        $backupid = $this->backup_course($course, true);
+        $newcourseid = $this->restore_into_new_course($backupid, $course, false);
+        $newcm = $this->get_single_assign_cm($newcourseid);
+
+        $this->assertFalse($DB->record_exists('local_assign_ai_pending', ['courseid' => $newcourseid]));
+        $this->assertFalse($DB->record_exists('local_assign_ai_pending', ['assignmentid' => $newcm->id]));
+        $this->assertEquals(1, $DB->get_field(
+            'local_assign_ai_config',
+            'autograde',
+            ['assignmentid' => $newcm->instance],
+            MUST_EXIST
+        ));
+
+        // The source course keeps its AI review untouched.
+        $this->assertEquals(1, $DB->count_records('local_assign_ai_pending'));
+        $source = $DB->get_record('local_assign_ai_pending', ['id' => $record->id], '*', MUST_EXIST);
+        $this->assertSame($record->approval_token, $source->approval_token);
+    }
+
+    /**
+     * A course copy without user data must not list the source course students on the AI review
+     * of the copy.
+     */
+    public function test_course_copy_without_user_data_has_no_ai_reviews(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        [$course, $student] = $this->create_course_with_ai_review(8130);
+
+        $copyid = $this->copy_course($course, false, false);
+
+        $this->assertFalse(is_enrolled(\context_course::instance($copyid), $student->id));
+        $this->assertFalse($DB->record_exists('local_assign_ai_pending', ['courseid' => $copyid]));
+        $this->assertEquals(1, $DB->count_records('local_assign_ai_pending'));
+    }
+
+    /**
+     * A course copy that keeps the student role but not the user data enrols the students in the
+     * copy (core adds the enrolments at the end), yet copies no submission: no AI review may be
+     * copied either, since it would belong to an attempt that does not exist in the copy.
+     */
+    public function test_course_copy_keeping_students_without_user_data_has_no_ai_reviews(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        [$course, $student] = $this->create_course_with_ai_review(8140);
+
+        $copyid = $this->copy_course($course, false, true);
+        $copycm = $this->get_single_assign_cm($copyid);
+
+        $this->assertTrue(is_enrolled(\context_course::instance($copyid), $student->id));
+        $this->assertFalse($DB->record_exists('assign_submission', ['assignment' => $copycm->instance]));
+        $this->assertFalse($DB->record_exists('local_assign_ai_pending', ['courseid' => $copyid]));
+        $this->assertFalse($DB->record_exists('local_assign_ai_pending', ['assignmentid' => $copycm->id]));
+        $this->assertEquals(1, $DB->count_records('local_assign_ai_pending'));
+    }
+
+    /**
+     * A course copy that keeps user data keeps the AI reviews of the copied students, pointing at
+     * the copied activity and the copied submission attempt.
+     */
+    public function test_course_copy_with_user_data_keeps_ai_reviews(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        [$course, $student, $teacher, , $record] = $this->create_course_with_ai_review(8150);
+
+        $copyid = $this->copy_course($course, true);
+        $copycm = $this->get_single_assign_cm($copyid);
+
+        $this->assertTrue(is_enrolled(\context_course::instance($copyid), $student->id));
+        $copied = $DB->get_record('local_assign_ai_pending', ['courseid' => $copyid], '*', MUST_EXIST);
+        $this->assertEquals($copycm->id, $copied->assignmentid);
+        $this->assertEquals($student->id, $copied->userid);
+        $this->assertEquals($teacher->id, $copied->usermodified);
+        $this->assertSame($record->message, $copied->message);
+        $this->assertEquals($DB->get_field(
+            'assign_submission',
+            'id',
+            ['assignment' => $copycm->instance, 'userid' => $student->id],
+            MUST_EXIST
+        ), $copied->submissionid);
+        $this->assertNotSame($record->approval_token, $copied->approval_token);
+    }
+
+    /**
+     * Two assignments with the same name keep each AI review on its own restored activity.
+     */
+    public function test_restore_maps_reviews_of_same_named_assignments_to_their_own_activity(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        [$course, $student, , $first, $firstrecord] = $this->create_course_with_ai_review(8170);
+        $DB->set_field('course_modules', 'idnumber', 'first', ['id' => $first->get_course_module()->id]);
+        $second = $this->create_instance($course, ['name' => 'Essay', 'assignsubmission_onlinetext_enabled' => 1]);
+        $DB->set_field('course_modules', 'idnumber', 'second', ['id' => $second->get_course_module()->id]);
+        $other = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $secondrecord = $this->create_pending_record($second, $other);
+        rebuild_course_cache($course->id, true);
+
+        $newcourseid = $this->backup_and_restore($course, true);
+
+        $newcms = $DB->get_records_menu('course_modules', ['course' => $newcourseid], '', 'idnumber, id');
+        $restored = $DB->get_records_menu('local_assign_ai_pending', ['courseid' => $newcourseid], '', 'userid, assignmentid');
+        $this->assertCount(2, $restored);
+        $this->assertEquals($newcms['first'], $restored[$student->id]);
+        $this->assertEquals($newcms['second'], $restored[$other->id]);
+        $this->assertNotEquals($firstrecord->assignmentid, $restored[$student->id]);
+        $this->assertNotEquals($secondrecord->assignmentid, $restored[$other->id]);
+    }
+
+    /**
+     * Restoring only some activities skips the AI reviews of the activities left out, instead of
+     * pointing them at the activity of the source course.
+     */
+    public function test_restore_skips_reviews_of_activities_left_out(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        [$course, $student, , $kept] = $this->create_course_with_ai_review(8190);
+        $leftout = $this->create_instance($course, ['name' => 'Left out', 'assignsubmission_onlinetext_enabled' => 1]);
+        $this->create_pending_record($leftout, $student);
+
+        $newcourseid = $this->backup_and_restore($course, true, [$leftout->get_course_module()->id]);
+        $newcm = $this->get_single_assign_cm($newcourseid);
+
+        $restored = $DB->get_records('local_assign_ai_pending', ['courseid' => $newcourseid]);
+        $this->assertCount(1, $restored);
+        $this->assertEquals($newcm->id, reset($restored)->assignmentid);
+        $this->assertFalse($DB->record_exists_select(
+            'local_assign_ai_pending',
+            'courseid = :courseid AND assignmentid IN (:kept, :leftout)',
+            [
+                'courseid' => $newcourseid,
+                'kept' => $kept->get_course_module()->id,
+                'leftout' => $leftout->get_course_module()->id,
+            ]
+        ));
+    }
+
+    /**
+     * A course copy that keeps user data but not the student enrolments keeps an AI review only
+     * together with the submission it reviews, as mod_assign does: there is never an AI review
+     * without its submission in the copy.
+     */
+    public function test_course_copy_without_students_keeps_reviews_only_with_their_submission(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        [$course, $student] = $this->create_course_with_ai_review(8210);
+
+        $copyid = $this->copy_course($course, true, false);
+        $copycm = $this->get_single_assign_cm($copyid);
+
+        $this->assertFalse(is_enrolled(\context_course::instance($copyid), $student->id));
+        $submissions = $DB->get_records('assign_submission', ['assignment' => $copycm->instance, 'userid' => $student->id]);
+        $reviews = $DB->get_records('local_assign_ai_pending', ['courseid' => $copyid, 'userid' => $student->id]);
+        $this->assertCount(count($submissions), $reviews);
+        foreach ($reviews as $review) {
+            $this->assertArrayHasKey($review->submissionid, $submissions);
+            $this->assertEquals($copycm->id, $review->assignmentid);
+        }
     }
 }
