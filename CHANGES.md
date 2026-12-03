@@ -8,6 +8,7 @@ Brings release 1.2.4 of the Moodle 4.5 line (its section below) to the Workplace
 
 - `version.php`: release `1.2.4-wp`, version `2026120302`, supported `[405, 405]`
 - `tests/backup_restore_test.php`: the backup and restore helpers keep the optional destination category used by the cross-tenant restore test
+- `active_students_test::test_history_filter_keeps_inactive_students` skips without `aiprovider_datacurso`: on Workplace the provider's per-tenant switch decides whether a submission gets an AI record, so without the provider the test had no record to count
 
 ## [1.2.3-wp] - 2026-11-11
 

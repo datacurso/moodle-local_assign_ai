@@ -359,6 +359,8 @@ final class active_students_test extends \advanced_testcase {
         global $DB;
         $this->resetAfterTest();
         $this->setAdminUser();
+        // On Workplace the provider's per-tenant switch decides whether a submission gets an AI record.
+        $this->require_provider();
 
         [$course, $assign, , $students] = $this->create_scenario(['gone']);
         $this->unenrol($course, $students['gone']);
