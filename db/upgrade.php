@@ -402,5 +402,15 @@ function xmldb_local_assign_ai_upgrade($oldversion) {
         upgrade_plugin_savepoint(true, 2026110600, 'local', 'assign_ai');
     }
 
+    if ($oldversion < 2026120300) {
+        // Two tasks processing one save of a submission at the same time could each insert an active
+        // record for the attempt, listing the student twice on the review page. Keep the most advanced
+        // record of each attempt and supersede the others (they stay in the AI history).
+        \local_assign_ai\local\attempt_deduplicator::supersede_duplicates();
+
+        // Assign_ai savepoint reached.
+        upgrade_plugin_savepoint(true, 2026120300, 'local', 'assign_ai');
+    }
+
     return true;
 }
