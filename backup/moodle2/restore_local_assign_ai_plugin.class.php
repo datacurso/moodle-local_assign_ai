@@ -87,52 +87,25 @@ class restore_local_assign_ai_plugin extends restore_local_plugin {
      *
      * Maps old IDs to new ones and generates new approval tokens to avoid duplication.
      *
+     * An AI review is user data: it is restored only when user data is restored, and only when
+     * both its student and its assignment were restored too. A review whose student or activity
+     * is not part of this restore is skipped, never pointed at the ids of the source course.
+     *
      * @return void
      */
     public function after_restore_course() {
         global $DB;
 
-        if (empty($this->pendingrecords)) {
+        if (empty($this->pendingrecords) || !$this->get_setting_value('users')) {
             return;
         } else {
+            $newcourseid = $this->task->get_courseid();
             foreach ($this->pendingrecords as $recorddata) {
-                // Map course ID.
-                $newcourseid = $this->get_mappingid('course', $recorddata->courseid);
-                if (empty($newcourseid)) {
-                    $newcourseid = $recorddata->courseid;
-                }
-
-                // Map user ID.
-                $newuserid = $this->map_userid($recorddata->userid);
-
-                // Map assignment to new course module ID.
-                $newcmid = $this->get_mappingid('module', $recorddata->assignmentid);
-                if (empty($newcmid)) {
-                    $newcmid = $this->get_mappingid('activity', $recorddata->assignmentid);
-                }
-                if (empty($newcmid)) {
-                    $newcmid = $this->get_mappingid('assign', $recorddata->assignmentid);
-                }
-                if (empty($newcmid)) {
-                    $newcmid = $this->get_mappingid('assignment', $recorddata->assignmentid);
-                }
-                if (empty($newcmid)) {
-                    $newcmid = null;
-                }
-
-                // Fallback: search by title in the new course.
-                if (!$newcmid && !empty($recorddata->title)) {
-                    $newcmid = $DB->get_field_sql("
-                        SELECT cm.id
-                          FROM {course_modules} cm
-                          JOIN {modules} m ON m.id = cm.module
-                          JOIN {assign} a ON a.id = cm.instance
-                         WHERE cm.course = ? AND m.name = 'assign' AND a.name = ?
-                    ", [$newcourseid, $recorddata->title]);
-                }
-
-                if (!$newcmid) {
-                    $newcmid = $recorddata->assignmentid;
+                // Mappings registered by core while restoring the users and the course modules.
+                $newuserid = $this->get_mappingid('user', $recorddata->userid);
+                $newcmid = $this->get_mappingid('course_module', $recorddata->assignmentid);
+                if (empty($newuserid) || empty($newcmid)) {
+                    continue;
                 }
 
                 // Map the submission attempt id (only available when user data is restored).
