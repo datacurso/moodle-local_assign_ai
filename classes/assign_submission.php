@@ -20,6 +20,7 @@ use local_assign_ai\api\client;
 use local_assign_ai\config\assignment_config;
 use local_assign_ai\grading\advanced_grading;
 use local_assign_ai\grading\feedback_applier;
+use local_assign_ai\local\activity_access;
 use stdClass;
 
 /**
@@ -64,6 +65,9 @@ class assign_submission {
      */
     public const MAX_FILE_MB = 45;
 
+    /** Seconds a process waits for the per-attempt lock of upsert_attempt_record(). */
+    private const ATTEMPT_LOCK_TIMEOUT = 30;
+
     /** Error codes (component local_assign_ai) that retrying the same request can never fix. */
     private const TERMINAL_ERROR_CODES = [
         'error_payload_too_large',
@@ -71,6 +75,12 @@ class assign_submission {
         'error_unreadable_file',
         'error_inconsistent_evaluation',
         'error_needsreview_generic',
+        // The student is no longer active in the activity: retrying cannot change that.
+        'error_student_inactive',
+        // The AI response does not fit the grading definition: retrying the review only spends
+        // another AI request on the same mismatch, so the teacher must act on it.
+        'error_guidemismatch',
+        'error_rubricmismatch',
     ];
 
     /**
@@ -130,7 +140,13 @@ class assign_submission {
     public function __construct(int $userid, \assign $assign, ?int $submissionid = null) {
         global $DB;
         $this->assign = $assign;
-        $this->user = $DB->get_record('user', ['id' => $userid, 'deleted' => 0, 'suspended' => 0], '*', MUST_EXIST);
+        $user = $DB->get_record('user', ['id' => $userid, 'deleted' => 0, 'suspended' => 0]);
+        if (!$user) {
+            // A missing, deleted or suspended account cannot be reviewed: fail with a terminal,
+            // teacher-facing reason instead of a generic database error that would be retried.
+            throw new \moodle_exception('error_student_inactive', 'local_assign_ai');
+        }
+        $this->user = $user;
 
         $this->submission = false;
         if (!empty($submissionid)) {
@@ -208,6 +224,8 @@ class assign_submission {
         // parsing, record creation and feedback application) into the log.
         $recordid = null;
         try {
+            // A delayed autograde can run after the student left the course: do not send it.
+            $this->require_active_student();
             $payload = $this->build_payload();
             $response = $this->send_to_ai($payload);
             self::assert_gradable($response);
@@ -320,6 +338,8 @@ class assign_submission {
         // Capture any error across the whole pipeline (payload/files, AI call, response
         // parsing and record update) into the log.
         try {
+            // A student who left the course since the review was queued is not sent to the AI service.
+            $this->require_active_student();
             $payload = $this->build_payload();
             $response = $this->send_to_ai($payload);
             self::assert_gradable($response);
@@ -360,6 +380,19 @@ class assign_submission {
             self::update_pending_submission($existing->id, $data);
         } catch (\Throwable $e) {
             self::register_failure($e, $existing->id);
+        }
+    }
+
+    /**
+     * Requires the student to still be active in the activity before sending anything to the AI service.
+     *
+     * @return void
+     * @throws \moodle_exception error_student_inactive when the student left the course, has a
+     *     suspended enrolment or account, or lost mod/assign:submit.
+     */
+    private function require_active_student(): void {
+        if (!activity_access::is_active_student(activity_access::from_assign($this->assign), (int) $this->user->id)) {
+            throw new \moodle_exception('error_student_inactive', 'local_assign_ai');
         }
     }
 
@@ -608,10 +641,36 @@ class assign_submission {
      * belonging to OTHER attempts of the same student are moved to STATUS_SUPERSEDED so that only
      * the latest attempt stays reviewable while previous attempts remain as read-only history.
      *
+     * The lookup and the insert run under a lock per student and assignment: one save of a submission
+     * fires one event per submission plugin, and their tasks may run at the same time in several cron
+     * processes. Without the lock both would see no active record and insert one each.
+     *
+     * @param stdClass $record Pending record payload. Must include assignmentid, userid and submissionid.
+     * @return int Record id (existing one when updated, new one when inserted).
+     * @throws \moodle_exception locktimeout when another process keeps the lock; the failure is retryable.
+     */
+    public static function upsert_attempt_record(stdClass $record): int {
+        $factory = \core\lock\lock_config::get_lock_factory('local_assign_ai_attempt');
+        $resource = 'attempt_' . (int) $record->assignmentid . '_' . (int) $record->userid;
+        $lock = $factory->get_lock($resource, self::ATTEMPT_LOCK_TIMEOUT);
+        if (!$lock) {
+            throw new \moodle_exception('locktimeout');
+        }
+
+        try {
+            return self::upsert_attempt_record_unlocked($record);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
+     * Insert or update the AI feedback record of an attempt; the caller holds the attempt lock.
+     *
      * @param stdClass $record Pending record payload. Must include assignmentid, userid and submissionid.
      * @return int Record id (existing one when updated, new one when inserted).
      */
-    public static function upsert_attempt_record(stdClass $record): int {
+    private static function upsert_attempt_record_unlocked(stdClass $record): int {
         global $DB;
 
         $cmid = (int) $record->assignmentid;
