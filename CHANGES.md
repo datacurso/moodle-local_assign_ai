@@ -2,7 +2,7 @@
 
 **Compatibility note:** This version is compatible from **Moodle 5.0** to **Moodle 5.3**.
 
-Brings release 1.2.4 of the Moodle 4.5 line to the Moodle 5.0 to 5.3 line, with no adaptation.
+Brings release 1.2.4 of the Moodle 4.5 line to the Moodle 5.0 to 5.3 line. One test adaptation: `attempt_deduplication_test` names its record status helper `record_status()`, because PHPUnit 11 on Moodle 5.x declares `TestCase::status()` final and the test class failed to load.
 
 ### Fixed
 
