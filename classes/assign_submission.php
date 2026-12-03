@@ -65,6 +65,9 @@ class assign_submission {
      */
     public const MAX_FILE_MB = 45;
 
+    /** Seconds a process waits for the per-attempt lock of upsert_attempt_record(). */
+    private const ATTEMPT_LOCK_TIMEOUT = 30;
+
     /** Error codes (component local_assign_ai) that retrying the same request can never fix. */
     private const TERMINAL_ERROR_CODES = [
         'error_payload_too_large',
@@ -638,10 +641,36 @@ class assign_submission {
      * belonging to OTHER attempts of the same student are moved to STATUS_SUPERSEDED so that only
      * the latest attempt stays reviewable while previous attempts remain as read-only history.
      *
+     * The lookup and the insert run under a lock per student and assignment: one save of a submission
+     * fires one event per submission plugin, and their tasks may run at the same time in several cron
+     * processes. Without the lock both would see no active record and insert one each.
+     *
+     * @param stdClass $record Pending record payload. Must include assignmentid, userid and submissionid.
+     * @return int Record id (existing one when updated, new one when inserted).
+     * @throws \moodle_exception locktimeout when another process keeps the lock; the failure is retryable.
+     */
+    public static function upsert_attempt_record(stdClass $record): int {
+        $factory = \core\lock\lock_config::get_lock_factory('local_assign_ai_attempt');
+        $resource = 'attempt_' . (int) $record->assignmentid . '_' . (int) $record->userid;
+        $lock = $factory->get_lock($resource, self::ATTEMPT_LOCK_TIMEOUT);
+        if (!$lock) {
+            throw new \moodle_exception('locktimeout');
+        }
+
+        try {
+            return self::upsert_attempt_record_unlocked($record);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
+     * Insert or update the AI feedback record of an attempt; the caller holds the attempt lock.
+     *
      * @param stdClass $record Pending record payload. Must include assignmentid, userid and submissionid.
      * @return int Record id (existing one when updated, new one when inserted).
      */
-    public static function upsert_attempt_record(stdClass $record): int {
+    private static function upsert_attempt_record_unlocked(stdClass $record): int {
         global $DB;
 
         $cmid = (int) $record->assignmentid;
