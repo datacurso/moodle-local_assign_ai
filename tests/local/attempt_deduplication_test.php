@@ -90,7 +90,7 @@ final class attempt_deduplication_test extends \advanced_testcase {
      * @param int $id Record id.
      * @return string
      */
-    private function status(int $id): string {
+    private function record_status(int $id): string {
         global $DB;
         return (string) $DB->get_field('local_assign_ai_pending', 'status', ['id' => $id], MUST_EXIST);
     }
@@ -197,18 +197,18 @@ final class attempt_deduplication_test extends \advanced_testcase {
 
         $this->assertSame(3, attempt_deduplicator::supersede_duplicates());
 
-        $this->assertSame(assign_submission::STATUS_PENDING, $this->status($pending));
-        $this->assertSame(assign_submission::STATUS_SUPERSEDED, $this->status($initial));
-        $this->assertSame(assign_submission::STATUS_PROCESSING, $this->status($processing));
-        $this->assertSame(assign_submission::STATUS_SUPERSEDED, $this->status($laterinitial));
-        $this->assertSame(assign_submission::STATUS_SUPERSEDED, $this->status($olderinitial));
-        $this->assertSame(assign_submission::STATUS_INITIAL, $this->status($newerinitial));
-        $this->assertSame(assign_submission::STATUS_APPROVED, $this->status($approved));
-        $this->assertSame(assign_submission::STATUS_INITIAL, $this->status($retry));
-        $this->assertSame(assign_submission::STATUS_INITIAL, $this->status($attempt1));
-        $this->assertSame(assign_submission::STATUS_INITIAL, $this->status($attempt2));
-        $this->assertSame(assign_submission::STATUS_INITIAL, $this->status($legacy1));
-        $this->assertSame(assign_submission::STATUS_INITIAL, $this->status($legacy2));
+        $this->assertSame(assign_submission::STATUS_PENDING, $this->record_status($pending));
+        $this->assertSame(assign_submission::STATUS_SUPERSEDED, $this->record_status($initial));
+        $this->assertSame(assign_submission::STATUS_PROCESSING, $this->record_status($processing));
+        $this->assertSame(assign_submission::STATUS_SUPERSEDED, $this->record_status($laterinitial));
+        $this->assertSame(assign_submission::STATUS_SUPERSEDED, $this->record_status($olderinitial));
+        $this->assertSame(assign_submission::STATUS_INITIAL, $this->record_status($newerinitial));
+        $this->assertSame(assign_submission::STATUS_APPROVED, $this->record_status($approved));
+        $this->assertSame(assign_submission::STATUS_INITIAL, $this->record_status($retry));
+        $this->assertSame(assign_submission::STATUS_INITIAL, $this->record_status($attempt1));
+        $this->assertSame(assign_submission::STATUS_INITIAL, $this->record_status($attempt2));
+        $this->assertSame(assign_submission::STATUS_INITIAL, $this->record_status($legacy1));
+        $this->assertSame(assign_submission::STATUS_INITIAL, $this->record_status($legacy2));
 
         // Running it again finds nothing left to clean.
         $this->assertSame(0, attempt_deduplicator::supersede_duplicates());
