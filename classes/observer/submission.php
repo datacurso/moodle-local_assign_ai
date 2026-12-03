@@ -156,9 +156,11 @@ class submission {
             return;
         }
 
+        // One save of a submission fires one event per submission plugin (file, online text, ...):
+        // an identical task already queued for this attempt is reused instead of queuing another.
         $task = new process_submission_ai();
         $task->set_custom_data($taskdata);
-        \core\task\manager::queue_adhoc_task($task);
+        \core\task\manager::queue_adhoc_task($task, true);
     }
 
     /**
