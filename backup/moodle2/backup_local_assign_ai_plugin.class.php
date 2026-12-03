@@ -60,12 +60,16 @@ class backup_local_assign_ai_plugin extends backup_local_plugin {
         ]);
         $pendings->add_child($pending);
 
-        // Get all records (any status) for this course.
-        $pending->set_source_sql('
-            SELECT p.*
-              FROM {local_assign_ai_pending} p
-             WHERE p.courseid = ?
-        ', [backup::VAR_COURSEID]);
+        // AI reviews are user data (a student's feedback and proposed grade): they are only
+        // backed up together with the users and submissions they belong to.
+        if ($this->get_setting_value('users')) {
+            // Get all records (any status) for this course.
+            $pending->set_source_sql('
+                SELECT p.*
+                  FROM {local_assign_ai_pending} p
+                 WHERE p.courseid = ?
+            ', [backup::VAR_COURSEID]);
+        }
 
         // Map dependent entities. (submissionid is mapped on restore via the 'submission' mapping
         // registered by mod_assign when user data is included; it has no inforef annotation handler.)
