@@ -528,7 +528,7 @@ final class backup_restore_test extends \advanced_testcase {
         $this->resetAfterTest();
         $this->setAdminUser();
 
-        [$course] = $this->create_course_with_ai_review(5090);
+        [$course] = $this->create_course_with_ai_review(8090);
 
         $withoutusers = $this->read_course_xml($this->backup_course($course, false));
         $withusers = $this->read_course_xml($this->backup_course($course, true));
@@ -550,7 +550,7 @@ final class backup_restore_test extends \advanced_testcase {
         $this->resetAfterTest();
         $this->setAdminUser();
 
-        [$course, , , $assign, $record] = $this->create_course_with_ai_review(5110);
+        [$course, , , $assign, $record] = $this->create_course_with_ai_review(8110);
         $DB->set_field('local_assign_ai_config', 'autograde', 1, ['assignmentid' => $assign->get_instance()->id]);
 
         // The backup carries user data (so it carries the AI review); the restore leaves it out.
@@ -583,7 +583,7 @@ final class backup_restore_test extends \advanced_testcase {
         $this->resetAfterTest();
         $this->setAdminUser();
 
-        [$course, $student] = $this->create_course_with_ai_review(5130);
+        [$course, $student] = $this->create_course_with_ai_review(8130);
 
         $copyid = $this->copy_course($course, false, false);
 
@@ -603,7 +603,7 @@ final class backup_restore_test extends \advanced_testcase {
         $this->resetAfterTest();
         $this->setAdminUser();
 
-        [$course, $student] = $this->create_course_with_ai_review(5140);
+        [$course, $student] = $this->create_course_with_ai_review(8140);
 
         $copyid = $this->copy_course($course, false, true);
         $copycm = $this->get_single_assign_cm($copyid);
@@ -625,7 +625,7 @@ final class backup_restore_test extends \advanced_testcase {
         $this->resetAfterTest();
         $this->setAdminUser();
 
-        [$course, $student, $teacher, , $record] = $this->create_course_with_ai_review(5150);
+        [$course, $student, $teacher, , $record] = $this->create_course_with_ai_review(8150);
 
         $copyid = $this->copy_course($course, true);
         $copycm = $this->get_single_assign_cm($copyid);
@@ -654,7 +654,7 @@ final class backup_restore_test extends \advanced_testcase {
         $this->resetAfterTest();
         $this->setAdminUser();
 
-        [$course, $student, , $first, $firstrecord] = $this->create_course_with_ai_review(5170);
+        [$course, $student, , $first, $firstrecord] = $this->create_course_with_ai_review(8170);
         $DB->set_field('course_modules', 'idnumber', 'first', ['id' => $first->get_course_module()->id]);
         $second = $this->create_instance($course, ['name' => 'Essay', 'assignsubmission_onlinetext_enabled' => 1]);
         $DB->set_field('course_modules', 'idnumber', 'second', ['id' => $second->get_course_module()->id]);
@@ -683,7 +683,7 @@ final class backup_restore_test extends \advanced_testcase {
         $this->resetAfterTest();
         $this->setAdminUser();
 
-        [$course, $student, , $kept] = $this->create_course_with_ai_review(5190);
+        [$course, $student, , $kept] = $this->create_course_with_ai_review(8190);
         $leftout = $this->create_instance($course, ['name' => 'Left out', 'assignsubmission_onlinetext_enabled' => 1]);
         $this->create_pending_record($leftout, $student);
 
@@ -715,7 +715,7 @@ final class backup_restore_test extends \advanced_testcase {
         $this->resetAfterTest();
         $this->setAdminUser();
 
-        [$course, $student] = $this->create_course_with_ai_review(5210);
+        [$course, $student] = $this->create_course_with_ai_review(8210);
 
         $copyid = $this->copy_course($course, true, false);
         $copycm = $this->get_single_assign_cm($copyid);
