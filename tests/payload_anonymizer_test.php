@@ -86,18 +86,17 @@ final class payload_anonymizer_test extends \advanced_testcase {
         $result = payload_anonymizer::anonymize($this->full_payload());
 
         $this->assertSame('[STUDENT_NAME]', $result['payload']['student_name']);
-        $this->assertSame(['[STUDENT_NAME]' => 'María Pérez'], $result['replacements']);
+        $this->assertSame('María Pérez', $result['replacements']['[STUDENT_NAME]']);
 
         $encoded = json_encode($result['payload'], JSON_UNESCAPED_UNICODE);
         $this->assertStringNotContainsString('María Pérez', $encoded);
 
-        // Non-anonymized fields must remain untouched.
-        $this->assertSame('Argumentative essay', $result['payload']['assignment_title']);
+        // Fields the service needs to grade must remain untouched.
+        $this->assertSame('Write about renewable energy.', $result['payload']['assignment_description']);
         $this->assertSame(
             'This is my essay about renewable energy sources.',
             $result['payload']['submission_assign']
         );
-        $this->assertSame('Environmental Science', $result['payload']['course']);
     }
 
     /**
@@ -107,7 +106,7 @@ final class payload_anonymizer_test extends \advanced_testcase {
      */
     public function test_payload_without_student_name_is_left_untouched(): void {
         $payload = [
-            'assignment_title' => 'Argumentative essay',
+            'assignment_description' => 'Write about renewable energy.',
             'submission_assign' => 'This is my essay about renewable energy sources.',
         ];
 
@@ -147,18 +146,78 @@ final class payload_anonymizer_test extends \advanced_testcase {
     }
 
     /**
-     * LAA-PRIV-004: The course module id is not part of the outbound contract; the activity is
-     * identified by assignment_id and the course by course_id.
+     * LAA-PRIV-004: The course module id and the assignment id are not part of the outbound contract.
      *
      * @covers ::anonymize
      */
-    public function test_course_module_id_is_not_sent(): void {
+    public function test_course_module_id_and_assignment_id_are_not_sent(): void {
         $result = payload_anonymizer::anonymize($this->full_payload(['cmi_id' => 56]));
 
         $this->assertNotContains('cmi_id', payload_anonymizer::ALLOWED_FIELDS);
+        $this->assertNotContains('assignment_id', payload_anonymizer::ALLOWED_FIELDS);
         $this->assertArrayNotHasKey('cmi_id', $result['payload']);
-        $this->assertSame(12, $result['payload']['course_id']);
-        $this->assertSame(34, $result['payload']['assignment_id']);
+        $this->assertArrayNotHasKey('assignment_id', $result['payload']);
+    }
+
+    /**
+     * LAA-PRIV-004: The course id, course name and assignment name identify the institution's
+     * content and the service does not need them to grade, so neutral placeholders are sent instead.
+     *
+     * @covers ::anonymize
+     */
+    public function test_course_and_assignment_identity_is_replaced_by_neutral_values(): void {
+        $result = payload_anonymizer::anonymize($this->full_payload());
+
+        $this->assertSame(0, $result['payload']['course_id']);
+        $this->assertSame('[COURSE]', $result['payload']['course']);
+        $this->assertSame('[ASSIGNMENT]', $result['payload']['assignment_title']);
+
+        $encoded = json_encode($result['payload'], JSON_UNESCAPED_UNICODE);
+        $this->assertStringNotContainsString('Environmental Science', $encoded);
+        $this->assertStringNotContainsString('Argumentative essay', $encoded);
+        $this->assertStringNotContainsString('"course_id":12', $encoded);
+    }
+
+    /**
+     * LAA-PRIV-004: The course and assignment placeholders are restored in the AI reply on the site.
+     *
+     * @covers ::anonymize
+     * @covers ::deanonymize_text
+     */
+    public function test_course_and_assignment_placeholders_are_restored_in_the_reply(): void {
+        $result = payload_anonymizer::anonymize($this->full_payload());
+
+        $reply = 'In [COURSE], the work for [ASSIGNMENT] is clear.';
+        $restored = payload_anonymizer::deanonymize_text($reply, $result['replacements']);
+
+        $this->assertSame('In Environmental Science, the work for Argumentative essay is clear.', $restored);
+    }
+
+    /**
+     * LAA-PRIV-004: Only the fields the service needs to grade are whitelisted. Adding or removing a
+     * field must be a conscious change of this list and of the privacy declaration.
+     *
+     * @covers ::anonymize
+     */
+    public function test_allowlist_is_the_minimum_needed_to_grade(): void {
+        $expected = [
+            'course_id',
+            'course',
+            'assignment_title',
+            'assignment_description',
+            'assignment_activity_instructions',
+            'rubric',
+            'assessment_guide',
+            'userid',
+            'student_name',
+            'submission_assign',
+            'submission_files',
+            'maximum_grade',
+            'prompt',
+            'lang',
+        ];
+
+        $this->assertEqualsCanonicalizing($expected, payload_anonymizer::ALLOWED_FIELDS);
     }
 
     /**

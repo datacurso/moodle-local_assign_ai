@@ -23,10 +23,9 @@ outbound contract cannot grow silently when the internal payload builder changes
 
 | Field | Justification |
 | --- | --- |
-| `course_id` | Numeric course id; lets the service group reviews per course. Not personal data. |
-| `course` | Course full name; gives the model subject context for the feedback. |
-| `assignment_id` | Numeric assign instance id; identifies the activity being graded. Not personal data. |
-| `assignment_title` | Assignment name; context for the feedback. |
+| `course_id` | **Neutral value** `0`; the service schema still requires the key, but the real course id is not needed to grade and is not sent. |
+| `course` | **Placeholder** `[COURSE]`; the real course name is not needed to grade and is not sent. |
+| `assignment_title` | **Placeholder** `[ASSIGNMENT]`; the real assignment name is not needed to grade and is not sent. |
 | `assignment_description` | Assignment description written by the teacher; defines what is being assessed. |
 | `assignment_activity_instructions` | Activity instructions written by the teacher; defines what is being assessed. |
 | `rubric` | The rubric definition (criteria and levels), when the assignment uses one; required to grade per criterion. |
@@ -38,6 +37,10 @@ outbound contract cannot grow silently when the internal payload builder changes
 | `maximum_grade` | Maximum grade or number of scale points; bounds the proposed grade. |
 | `prompt` | Additional grading instructions written by the teacher for this assignment. |
 | `lang` | Language requested for the generated feedback. |
+
+Every field above is also declared, under the same key, in the external location
+`datacurso_ai` of the Privacy API (`classes/privacy/provider.php`); a unit test fails when a
+whitelisted field is not declared or a declared field is not whitelisted.
 
 ## Pseudonymised and anonymised fields
 
@@ -56,6 +59,11 @@ outbound contract cannot grow silently when the internal payload builder changes
   provider, and the anonymiser unit tests bind a fake so they do not depend on the installed provider version. The
   provider's HTTP client applies the same helper again, so a raw id can never leave even if a
   caller bypasses the plugin boundary.
+- `course_id`, `course` and `assignment_title` are replaced by the neutral value `0` and the
+  placeholders `[COURSE]` and `[ASSIGNMENT]` before sending (the service requires the three keys
+  but uses the texts only as context in the prompt). The real texts are substituted back into the
+  AI reply on the site. The assignment id (`assignment_id`) and the course module id (`cmi_id`)
+  are not sent at all.
 - `student_name` is replaced by the placeholder `[STUDENT_NAME]` before sending. The real
   name is kept on the site only, and is substituted back into the AI reply after it returns
   (`payload_anonymizer::deanonymize_text()`). The placeholder and its restore are plugin-owned.
