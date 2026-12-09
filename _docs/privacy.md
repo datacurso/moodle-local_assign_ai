@@ -66,7 +66,8 @@ whitelisted field is not declared or a declared field is not whitelisted.
   are not sent at all.
 - `student_name` is replaced by the placeholder `[STUDENT_NAME]` before sending. The real
   name is kept on the site only, and is substituted back into the AI reply after it returns
-  (`payload_anonymizer::deanonymize_text()`). The placeholder and its restore are plugin-owned.
+  (`payload_anonymizer::deanonymize_text()`). The same placeholder also replaces the full name
+  when the student writes it inside the submission text (ignoring case). The placeholder and its restore are plugin-owned.
 
 Files are sent only when the student actually uploaded files for the submission, because
 they are the object of grading; a text-only submission sends no files.
