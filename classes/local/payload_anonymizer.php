@@ -93,7 +93,8 @@ class payload_anonymizer {
      *
      * Drops every key outside {@see ALLOWED_FIELDS}, replaces a numeric userid with the
      * site-scoped pseudonym of the bound {@see userid_pseudonymiser}, swaps the student
-     * name for its placeholder and replaces the course and assignment identity by neutral values.
+     * name for its placeholder (also inside the submission text) and replaces the course and
+     * assignment identity by neutral values.
      *
      * @param array $payload Original payload.
      * @return array{payload: array, replacements: array<string, string>}
@@ -109,12 +110,39 @@ class payload_anonymizer {
         if (isset($payload['student_name']) && is_string($payload['student_name']) && $payload['student_name'] !== '') {
             $replacements[self::STUDENT_NAME_PLACEHOLDER] = $payload['student_name'];
             $payload['student_name'] = self::STUDENT_NAME_PLACEHOLDER;
+            $payload = self::replace_name_in_submission_text($payload, $replacements[self::STUDENT_NAME_PLACEHOLDER]);
         }
 
         return [
             'payload' => $payload,
             'replacements' => $replacements,
         ];
+    }
+
+    /**
+     * Replace the student full name written inside the submission text by the placeholder.
+     *
+     * The match ignores case and the amount of whitespace between the name parts. Other names are
+     * left untouched, and a text that cannot be processed is sent unchanged.
+     *
+     * @param array $payload Payload being anonymized.
+     * @param string $name Real full name of the student.
+     * @return array The payload with the name replaced in the submission text.
+     */
+    private static function replace_name_in_submission_text(array $payload, string $name): array {
+        $text = $payload['submission_assign'] ?? null;
+        $parts = preg_split('/\s+/u', trim($name), -1, PREG_SPLIT_NO_EMPTY);
+        if (!is_string($text) || $text === '' || !is_array($parts) || $parts === []) {
+            return $payload;
+        }
+
+        $quoted = array_map(static fn(string $part): string => preg_quote($part, '/'), $parts);
+        $pattern = '/' . implode('\s+', $quoted) . '/iu';
+        $replaced = preg_replace($pattern, self::STUDENT_NAME_PLACEHOLDER, $text);
+        if (is_string($replaced)) {
+            $payload['submission_assign'] = $replaced;
+        }
+        return $payload;
     }
 
     /**

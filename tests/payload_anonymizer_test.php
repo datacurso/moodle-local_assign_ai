@@ -274,4 +274,44 @@ final class payload_anonymizer_test extends \advanced_testcase {
         $this->assertSame($this->pseudonymiser->pseudonymise(12), $result['payload']['userid']);
         $this->assertSame(str_repeat('a', 24) . '0000000c', $result['payload']['userid']);
     }
+
+    /**
+     * LAA-AUD-016: The student name written inside the submission text is replaced by the same
+     * placeholder, ignoring case, and is restored in the AI reply; other names stay untouched.
+     *
+     * @covers ::anonymize
+     * @covers ::deanonymize_text
+     */
+    public function test_student_name_inside_the_submission_text_is_replaced(): void {
+        $payload = $this->full_payload([
+            'submission_assign' => 'Name: maría pérez. I, María Pérez, argue that Pedro Gómez is wrong.',
+        ]);
+
+        $result = payload_anonymizer::anonymize($payload);
+
+        $this->assertSame(
+            'Name: [STUDENT_NAME]. I, [STUDENT_NAME], argue that Pedro Gómez is wrong.',
+            $result['payload']['submission_assign']
+        );
+        $encoded = json_encode($result['payload'], JSON_UNESCAPED_UNICODE);
+        $this->assertStringNotContainsStringIgnoringCase('María Pérez', $encoded);
+
+        $restored = payload_anonymizer::deanonymize_text('Thanks [STUDENT_NAME].', $result['replacements']);
+        $this->assertSame('Thanks María Pérez.', $restored);
+    }
+
+    /**
+     * LAA-AUD-016: An empty name or a submission without the name leaves the text unchanged.
+     *
+     * @covers ::anonymize
+     */
+    public function test_submission_text_without_the_student_name_is_unchanged(): void {
+        $text = 'This is my essay about renewable energy sources.';
+
+        $unnamed = payload_anonymizer::anonymize($this->full_payload(['student_name' => '', 'submission_assign' => $text]));
+        $other = payload_anonymizer::anonymize($this->full_payload(['submission_assign' => $text]));
+
+        $this->assertSame($text, $unnamed['payload']['submission_assign']);
+        $this->assertSame($text, $other['payload']['submission_assign']);
+    }
 }
