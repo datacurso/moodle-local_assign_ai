@@ -823,8 +823,12 @@ final class assign_submission_test extends \advanced_testcase {
         );
         // LAA-PRIV-004: the course module id is not needed by the service and is no longer sent.
         $this->assertArrayNotHasKey('cmi_id', $captured);
-        $this->assertSame((int) $course->id, (int) $captured['course_id']);
-        $this->assertSame((int) $assign->get_instance()->id, (int) $captured['assignment_id']);
+        // LAA-PRIV-004: the ids and names of the course and the assignment are not sent.
+        $this->assertArrayNotHasKey('assignment_id', $captured);
+        $this->assertSame(0, $captured['course_id']);
+        $this->assertSame('[COURSE]', $captured['course']);
+        $this->assertSame('[ASSIGNMENT]', $captured['assignment_title']);
+        $this->assertStringNotContainsString($course->fullname, json_encode($captured));
 
         // feedback_applier emits developer debugging while applying the grader's feedback.
         $this->resetDebugging();
