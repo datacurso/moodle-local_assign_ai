@@ -22,6 +22,7 @@ require_once($CFG->dirroot . '/mod/assign/locallib.php');
 
 use local_assign_ai\local\provider_dependency;
 use core\task\adhoc_task;
+use local_assign_ai\local\request_limit;
 use local_assign_ai\local\service\submission_ai_processor;
 
 /**
@@ -54,7 +55,15 @@ class process_submission_ai extends adhoc_task {
         }
 
         try {
-            submission_ai_processor::process((int)$data->userid, (int)$data->cmid);
+            $resetat = submission_ai_processor::process(
+                (int) $data->userid,
+                (int) $data->cmid,
+                request_limit::waits_of($this)
+            );
+            if ($resetat !== null) {
+                // Refused by the request limit: run again when the window ends instead of retrying inside it.
+                request_limit::put_back($this, $resetat);
+            }
         } catch (\Throwable $e) {
             mtrace($e);
         }

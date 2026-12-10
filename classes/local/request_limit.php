@@ -1,0 +1,233 @@
+<?php
+// This file is part of Moodle - https://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <https://www.gnu.org/licenses/>.
+
+namespace local_assign_ai\local;
+
+/**
+ * Handling of the AI provider request limit (milestone 529).
+ *
+ * The AI provider counts every request of a user before it leaves the site and refuses it with the
+ * `error_ratelimit_exceeded` error once the limit of the service is reached. This class lets the
+ * plugin tell that refusal apart from a real failure, find out when the user may try again, and
+ * charge the request to the right person.
+ *
+ * Who is charged: the provider charges the numeric `userid` the payload names, otherwise the current
+ * user. The plugin must not send a numeric id (the payload carries a pseudonym, LAA-PRIV-004), and
+ * in cron the current user is the administrator, so the whole site would share one quota.
+ * {@see run_as()} makes the teacher (or the configured grader) the current user only while the
+ * request is counted and sent; nothing that identifies the person leaves the site.
+ *
+ * @package    local_assign_ai
+ * @copyright  2026 Datacurso
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+final class request_limit {
+    /** Service id the provider counts the requests of this plugin under. */
+    public const SERVICE = 'local_assign_ai';
+
+    /** Provider error code of a refused request. */
+    public const ERROR_CODE = 'error_ratelimit_exceeded';
+
+    /** Seconds to wait when the provider does not tell when the window ends. */
+    public const FALLBACK_WAIT = 15 * MINSECS;
+
+    /** Times one piece of work is put back for the reset before it is reported as failed. */
+    public const MAX_WAITS = 12;
+
+    /**
+     * Whether an error is the provider refusing a request because of the request limit.
+     *
+     * @param \Throwable $e The error.
+     * @return bool
+     */
+    public static function is_refusal(\Throwable $e): bool {
+        return $e instanceof \moodle_exception
+            && $e->module === 'aiprovider_datacurso'
+            && $e->errorcode === self::ERROR_CODE;
+    }
+
+    /**
+     * Moment a refused user may try again, or null when the error is not a limit refusal.
+     *
+     * @param \Throwable $e The error.
+     * @param int $userid User the request was charged to.
+     * @param int|null $now Current time, for tests.
+     * @return int|null Unix time, always in the future.
+     */
+    public static function refusal_reset_time(\Throwable $e, int $userid, ?int $now = null): ?int {
+        if (!self::is_refusal($e)) {
+            return null;
+        }
+        $now ??= time();
+        $resetat = self::provider_reset_time($userid);
+        return $resetat > $now ? $resetat : $now + self::FALLBACK_WAIT;
+    }
+
+    /**
+     * End of the current window of a user, read from the counter of the AI provider.
+     *
+     * @param int $userid User the requests are charged to.
+     * @return int Unix time, 0 when the provider does not expose it (older provider, service side refusal).
+     */
+    private static function provider_reset_time(int $userid): int {
+        global $DB;
+
+        $limiter = '\\aiprovider_datacurso\\local\\request_limiter';
+        $settings = '\\aiprovider_datacurso\\local\\limit_settings';
+        try {
+            if ($userid <= 0 || !class_exists($limiter) || !class_exists($settings) || !defined($limiter . '::TABLE')) {
+                return 0;
+            }
+            $row = $DB->get_record(constant($limiter . '::TABLE'), ['userid' => $userid, 'service' => self::SERVICE]);
+            if (!$row) {
+                return 0;
+            }
+            $config = $settings::get_request_settings(self::SERVICE);
+            return (int) $row->windowstart + $settings::window_seconds($config['windowvalue'], $config['windowunit']);
+        } catch (\Throwable $e) {
+            return 0;
+        }
+    }
+
+    /**
+     * Run a call that reaches the AI provider as the user the request must be charged to.
+     *
+     * @param int $userid User to charge, 0 or unknown keeps the current user.
+     * @param callable $call The call.
+     * @return mixed What the call returns.
+     */
+    public static function run_as(int $userid, callable $call): mixed {
+        global $USER;
+
+        $charged = $userid > 0 && (int) ($USER->id ?? 0) !== $userid
+            ? \core_user::get_user($userid, '*', IGNORE_MISSING)
+            : null;
+        if (!$charged || !empty($charged->deleted)) {
+            return $call();
+        }
+
+        $original = $USER;
+        $USER = $charged;
+        try {
+            return $call();
+        } finally {
+            $USER = $original;
+        }
+    }
+
+    /**
+     * Notify a user, once per window, that work was put on hold by the request limit.
+     *
+     * One notice per activity until the window ends, so a class submitting at once sends one message.
+     *
+     * @param int $recipientid Teacher to tell.
+     * @param int $cmid Assignment course module id.
+     * @param string $title Assignment name.
+     * @param int $resetat Moment the work is tried again.
+     * @return bool Whether a message was sent.
+     */
+    public static function notify_once(int $recipientid, int $cmid, string $title, int $resetat): bool {
+        $recipient = $recipientid > 0 ? \core_user::get_user($recipientid) : null;
+        if (!$recipient || $recipient->deleted || !self::claim_notice('limitnotice_' . $cmid, $resetat)) {
+            return false;
+        }
+
+        $when = userdate($resetat, get_string('strftimedatetime', 'langconfig'));
+        $message = new \core\message\message();
+        $message->component = 'local_assign_ai';
+        // The existing provider is reused: a new one needs a plugin upgrade to be registered.
+        $message->name = 'gradingfailed';
+        $message->userfrom = \core_user::get_noreply_user();
+        $message->userto = $recipient;
+        $message->subject = get_string('limitwait_subject', 'local_assign_ai', $title);
+        $message->fullmessage = get_string('limitwait_body', 'local_assign_ai', (object) [
+            'assignment' => $title,
+            'when' => $when,
+        ]);
+        $message->fullmessageformat = FORMAT_PLAIN;
+        $message->fullmessagehtml = '';
+        $message->smallmessage = $message->subject;
+        $message->notification = 1;
+        $message->contexturl = (new \moodle_url('/local/assign_ai/history.php', ['id' => $cmid]))->out(false);
+        $message->contexturlname = get_string('limitwait_link', 'local_assign_ai');
+        message_send($message);
+        return true;
+    }
+
+    /**
+     * How many times an ad-hoc task was already put back because of the request limit.
+     *
+     * @param \core\task\adhoc_task $task The running task.
+     * @return int
+     */
+    public static function waits_of(\core\task\adhoc_task $task): int {
+        $data = $task->get_custom_data();
+        return max(0, (int) (is_object($data) ? ($data->limitwaits ?? 0) : ($data['limitwaits'] ?? 0)));
+    }
+
+    /**
+     * Queue a copy of an ad-hoc task to run when the request limit window ends.
+     *
+     * The running task ends normally, so Moodle does not count a failure or retry it with growing waits
+     * inside the closed window.
+     *
+     * @param \core\task\adhoc_task $task The running task.
+     * @param int $resetat Unix time the window ends.
+     * @return void
+     */
+    public static function put_back(\core\task\adhoc_task $task, int $resetat): void {
+        $data = (object) (array) $task->get_custom_data();
+        $data->limitwaits = self::waits_of($task) + 1;
+
+        $copy = new $task();
+        $copy->set_custom_data($data);
+        $copy->set_component('local_assign_ai');
+        if ($task->get_userid()) {
+            $copy->set_userid($task->get_userid());
+        }
+        $copy->set_next_run_time($resetat);
+        \core\task\manager::queue_adhoc_task($copy);
+    }
+
+    /**
+     * Claim the right to send the notice of a window: true for the first process only.
+     *
+     * Several cron processes refuse at the same moment, so the check and the mark run under a lock and the mark
+     * is read from the database, not from the configuration cache the processes loaded when they started.
+     *
+     * @param string $key Config name that holds the end of the window already notified.
+     * @param int $resetat End of the current window.
+     * @return bool
+     */
+    private static function claim_notice(string $key, int $resetat): bool {
+        global $DB;
+
+        $lock = \core\lock\lock_config::get_lock_factory('local_assign_ai')->get_lock($key, 10);
+        if (!$lock) {
+            return false;
+        }
+        try {
+            $notified = (int) $DB->get_field('config_plugins', 'value', ['plugin' => 'local_assign_ai', 'name' => $key]);
+            if ($notified > time()) {
+                return false;
+            }
+            set_config($key, $resetat, 'local_assign_ai');
+            return true;
+        } finally {
+            $lock->release();
+        }
+    }
+}
