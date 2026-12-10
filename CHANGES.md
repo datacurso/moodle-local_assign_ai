@@ -1,3 +1,15 @@
+## [Unreleased]
+
+### Fixed
+
+- The request limit is charged to the teacher who asks for the review, or to the configured grader for the automatic grading, instead of the cron administrator, so the whole site no longer shares one quota. The payload keeps the pseudonym of the user (LAA-PRIV-004): the real id never leaves the site, the call is made as the charged user (`request_limit::run_as()`) (`request_limit_test::test_autograde_is_charged_to_the_grader_not_the_cron_user`, `request_limit_test::test_review_is_charged_to_the_teacher_who_asked`)
+- A request refused by the request limit is not a failure any more. "Review all" stops at the first refusal and leaves the rest of the rows queued with the text "waiting for limit" (they are no longer marked as failed); the automatic grading, the single review and the deferred queue wait for the moment the window ends instead of spending the three automatic retries in 15 minutes, and the deferred queue no longer marks a refused submission as processed. The grader gets one notification per assignment and window (`request_limit_test::test_review_all_stops_at_the_first_refusal_and_leaves_the_rest_waiting`, `request_limit_test::test_refused_autograde_waits_and_puts_the_task_back_at_the_reset`, `request_limit_test::test_refused_review_waits_and_is_not_retried_inside_the_window`, `request_limit_test::test_deferred_queue_does_not_mark_a_refused_item_processed`)
+- Queueing a review again clears the previous error of the row.
+
+### Documentation
+
+- README: the request limit of the AI provider applies by default to this plugin (100 requests per user per hour); the administrator can change it or turn it off in the AI provider settings.
+
 ## [1.2.4] - 2026-11-27
 
 **Compatibility note:** This version is compatible only with **Moodle 4.5**.

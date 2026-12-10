@@ -33,15 +33,17 @@ class submission_ai_processor {
      *
      * @param int $userid User id.
      * @param int $cmid Assign course module id.
-     * @return void
+     * @param int $limitwaits Times this work was already put back because of the request limit.
+     * @return int|null Moment to try again when the request limit refused the work, otherwise null.
      */
-    public static function process(int $userid, int $cmid): void {
+    public static function process(int $userid, int $cmid, int $limitwaits = 0): ?int {
         $cm = get_coursemodule_from_id('assign', $cmid, 0, false, MUST_EXIST);
         $course = get_course($cm->course);
         $context = \context_module::instance($cmid);
 
         $assign = new \assign($context, $cm, $course);
         $submission = new \local_assign_ai\assign_submission($userid, $assign);
-        $submission->process_submission_ai();
+        $submission->set_limit_waits($limitwaits);
+        return $submission->process_submission_ai();
     }
 }

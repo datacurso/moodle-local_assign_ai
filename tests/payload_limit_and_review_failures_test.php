@@ -335,8 +335,8 @@ final class payload_limit_and_review_failures_test extends \advanced_testcase {
         $record = $DB->get_record('local_assign_ai_pending', ['id' => $record->id], '*', MUST_EXIST);
         $this->assertSame(assign_submission::STATUS_QUEUED, $record->status);
         $this->assertSame(1, (int) $record->retries);
-        // The message shown is the provider's own generic one, not the 413 message.
-        $this->assertSame($this->expected_provider_http_message(502), $record->errormessage);
+        // A re-queued row drops its old error: a queued row with a text means "waiting for the request limit".
+        $this->assertNull($record->errormessage);
     }
 
     /**

@@ -276,6 +276,15 @@ class review_table extends \table_sql {
         }
 
         if ($status === assign_submission::STATUS_QUEUED) {
+            // A queued row with a text is waiting for the request limit window to end.
+            $waiting = trim((string) ($row->errormessage ?? ''));
+            if ($waiting !== '') {
+                return $this->render_state(
+                    'badge bg-warning',
+                    get_string('aistatus_waitinglimit_short', 'local_assign_ai'),
+                    $waiting
+                );
+            }
             return $this->render_state(
                 'badge bg-warning',
                 get_string('aistatus_queued_short', 'local_assign_ai'),

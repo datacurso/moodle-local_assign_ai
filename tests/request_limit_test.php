@@ -1,0 +1,442 @@
+<?php
+// This file is part of Moodle - https://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <https://www.gnu.org/licenses/>.
+
+
+namespace local_assign_ai;
+
+use local_assign_ai\local\request_limit;
+
+defined('MOODLE_INTERNAL') || die();
+
+global $CFG;
+require_once($CFG->dirroot . '/mod/assign/locallib.php');
+require_once($CFG->libdir . '/adminlib.php');
+require_once($CFG->dirroot . '/mod/assign/tests/generator.php');
+
+/**
+ * Tests for the handling of the AI provider request limit (milestone 529).
+ *
+ * @package   local_assign_ai
+ * @category  test
+ * @copyright 2026 Datacurso
+ * @license   http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ * @covers    \local_assign_ai\local\request_limit
+ * @group     local_assign_ai
+ */
+final class request_limit_test extends \advanced_testcase {
+    use \mod_assign_test_generator;
+
+    /** @var int Next filler assign id; assignment_config caches by assign id across tests. */
+    private static int $nextassignid = 4100;
+
+    /** @var int Requests that reached the faked client. */
+    private int $requests = 0;
+
+    /** @var int[] User the provider would charge, one per request. */
+    private array $charged = [];
+
+    /**
+     * Replace the AI client with one that either answers or is refused by the request limit.
+     *
+     * @param bool $refuse Whether every request is refused by the limit.
+     * @return void
+     */
+    private function fake_ai_client(bool $refuse): void {
+        global $USER;
+
+        if (!class_exists(\aiprovider_datacurso\httpclient\ai_services_api::class)) {
+            $this->markTestSkipped('aiprovider_datacurso is not installed; the AI pipeline cannot run.');
+        }
+        $this->requests = 0;
+        $this->charged = [];
+        $spy = $this->getMockBuilder(\aiprovider_datacurso\httpclient\ai_services_api::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['request'])
+            ->getMock();
+        $spy->method('request')->willReturnCallback(function () use ($refuse): array {
+            global $USER;
+            $this->requests++;
+            // The provider charges the current user when the payload carries a pseudonym.
+            $this->charged[] = (int) $USER->id;
+            if ($refuse) {
+                throw new \moodle_exception('error_ratelimit_exceeded', 'aiprovider_datacurso', '', '1 January 2030, 10:00');
+            }
+            return ['reply' => 'ok', 'grade' => 5];
+        });
+        $factory = $this->createStub(\local_assign_ai\api\ai_client_factory::class);
+        $factory->method('create')->willReturn($spy);
+        \core\di::set(\local_assign_ai\api\ai_client_factory::class, $factory);
+    }
+
+    /**
+     * Create an assignment with graded students that have a submitted text.
+     *
+     * @param int $students Number of students with a submission.
+     * @param bool $autograde Whether autograde is on.
+     * @return array [assign, students, teacher]
+     */
+    private function create_scenario(int $students = 1, bool $autograde = false): array {
+        global $DB;
+
+        $course = $this->getDataGenerator()->create_course();
+        $teacher = $this->getDataGenerator()->create_and_enrol($course, 'editingteacher');
+        $DB->import_record('assign', (object) [
+            'id' => self::$nextassignid,
+            'course' => $course->id,
+            'name' => 'filler',
+            'intro' => '',
+            'introformat' => FORMAT_HTML,
+        ]);
+        $DB->get_manager()->reset_sequence('assign');
+        self::$nextassignid += 10;
+
+        $assign = $this->create_instance($course, [
+            'submissiondrafts' => 0,
+            'assignsubmission_onlinetext_enabled' => 1,
+            'assignfeedback_comments_enabled' => 1,
+        ]);
+        $instanceid = (int) $assign->get_instance()->id;
+        $DB->set_field('local_assign_ai_config', 'autograde', $autograde ? 1 : 0, ['assignmentid' => $instanceid]);
+        $DB->set_field('local_assign_ai_config', 'graderid', $teacher->id, ['assignmentid' => $instanceid]);
+
+        $list = [];
+        for ($i = 0; $i < $students; $i++) {
+            $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
+            $this->add_submission($student, $assign, 'Essay ' . $i);
+            $list[] = $student;
+        }
+        return [$assign, $list, $teacher];
+    }
+
+    /**
+     * Create the manual review rows of the students, as the review page does.
+     *
+     * @param \assign $assign Assignment.
+     * @param \stdClass[] $students Students.
+     * @param string $status Status of the rows.
+     * @return \stdClass[] Rows keyed by student id.
+     */
+    private function create_rows(\assign $assign, array $students, string $status): array {
+        global $DB;
+
+        $rows = [];
+        foreach ($students as $student) {
+            $submission = $assign->get_user_submission($student->id, false);
+            $id = assign_submission::create_pending_submission((object) [
+                'courseid' => $assign->get_course()->id,
+                'assignmentid' => $assign->get_course_module()->id,
+                'userid' => $student->id,
+                'submissionid' => $submission->id,
+                'attemptnumber' => $submission->attemptnumber,
+                'submissionmodified' => $submission->timemodified,
+                'title' => 'Essay',
+                'message' => null,
+                'grade' => null,
+                'status' => $status,
+            ]);
+            $rows[$student->id] = $DB->get_record('local_assign_ai_pending', ['id' => $id], '*', MUST_EXIST);
+        }
+        return $rows;
+    }
+
+    /**
+     * Queued tasks of a class that were put back because of the limit (not the ones the events queued).
+     *
+     * @param string $class Task class.
+     * @return \core\task\adhoc_task[]
+     */
+    private function put_back_tasks(string $class): array {
+        return array_values(array_filter(
+            \core\task\manager::get_adhoc_tasks($class),
+            fn($task) => request_limit::waits_of($task) > 0
+        ));
+    }
+
+    /**
+     * Messages sent by this plugin.
+     *
+     * @param \phpunit_message_sink $sink Sink.
+     * @return \stdClass[]
+     */
+    private function own_messages(\phpunit_message_sink $sink): array {
+        return array_values(array_filter($sink->get_messages(), fn($m) => $m->component === 'local_assign_ai'));
+    }
+
+    /**
+     * A limit refusal is told apart from any other error.
+     */
+    public function test_is_refusal_only_for_the_provider_limit_error(): void {
+        $this->assertTrue(request_limit::is_refusal(
+            new \moodle_exception('error_ratelimit_exceeded', 'aiprovider_datacurso', '', 'x')
+        ));
+        $this->assertFalse(request_limit::is_refusal(new \moodle_exception('notenoughtokens', 'aiprovider_datacurso')));
+        $this->assertFalse(request_limit::is_refusal(new \moodle_exception('error_ratelimit_exceeded', 'local_other')));
+        $this->assertFalse(request_limit::is_refusal(new \RuntimeException('boom')));
+        $this->assertNull(request_limit::refusal_reset_time(new \RuntimeException('boom'), 5));
+    }
+
+    /**
+     * Without a counter to read, the plugin waits a fixed time; never zero.
+     */
+    public function test_reset_time_falls_back_when_the_provider_has_no_counter(): void {
+        $this->resetAfterTest();
+        $e = new \moodle_exception('error_ratelimit_exceeded', 'aiprovider_datacurso', '', 'x');
+        $user = $this->getDataGenerator()->create_user();
+        $this->assertSame(1000 + request_limit::FALLBACK_WAIT, request_limit::refusal_reset_time($e, (int) $user->id, 1000));
+    }
+
+    /**
+     * With a counter, the reset time is the end of the window of the charged user.
+     */
+    public function test_reset_time_reads_the_window_end_from_the_provider_counter(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        if (!class_exists(\aiprovider_datacurso\local\request_limiter::class)) {
+            $this->markTestSkipped('The provider request limiter is not available.');
+        }
+        $user = $this->getDataGenerator()->create_user();
+        $settings = \aiprovider_datacurso\local\limit_settings::get_request_settings(request_limit::SERVICE);
+        $window = \aiprovider_datacurso\local\limit_settings::window_seconds($settings['windowvalue'], $settings['windowunit']);
+        $start = time() - 60;
+        $DB->insert_record(\aiprovider_datacurso\local\request_limiter::TABLE, (object) [
+            'userid' => $user->id,
+            'service' => request_limit::SERVICE,
+            'windowstart' => $start,
+            'requests' => 1,
+            'timemodified' => $start,
+        ]);
+
+        $e = new \moodle_exception('error_ratelimit_exceeded', 'aiprovider_datacurso', '', 'x');
+        $this->assertSame($start + $window, request_limit::refusal_reset_time($e, (int) $user->id));
+    }
+
+    /**
+     * The call is made as the charged user and the current user is restored afterwards.
+     */
+    public function test_run_as_switches_the_user_only_during_the_call(): void {
+        $this->resetAfterTest();
+        $admin = get_admin();
+        $teacher = $this->getDataGenerator()->create_user();
+        $this->setUser($admin);
+
+        $seen = request_limit::run_as((int) $teacher->id, fn() => (int) $GLOBALS['USER']->id);
+        $this->assertSame((int) $teacher->id, $seen);
+        $this->assertSame((int) $admin->id, (int) $GLOBALS['USER']->id);
+
+        // The user is restored when the call throws, and an unknown user keeps the current one.
+        try {
+            request_limit::run_as((int) $teacher->id, function () {
+                throw new \RuntimeException('boom');
+            });
+        } catch (\RuntimeException $e) {
+            $this->assertSame((int) $admin->id, (int) $GLOBALS['USER']->id);
+        }
+        $this->assertSame((int) $admin->id, request_limit::run_as(999999, fn() => (int) $GLOBALS['USER']->id));
+    }
+
+    /**
+     * Autograde runs from cron as the administrator, but the configured grader is charged.
+     */
+    public function test_autograde_is_charged_to_the_grader_not_the_cron_user(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $this->fake_ai_client(false);
+
+        [$assign, $students, $teacher] = $this->create_scenario(1, true);
+        (new assign_submission((int) $students[0]->id, $assign))->process_submission_ai();
+
+        $this->assertSame([(int) $teacher->id], $this->charged);
+        $this->resetDebugging();
+    }
+
+    /**
+     * A review asked by a teacher is charged to that teacher, and the payload keeps the pseudonym.
+     */
+    public function test_review_is_charged_to_the_teacher_who_asked(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $this->fake_ai_client(false);
+
+        [$assign, $students] = $this->create_scenario(1);
+        $other = $this->getDataGenerator()->create_user();
+        $rows = $this->create_rows($assign, $students, assign_submission::STATUS_QUEUED);
+
+        $proc = new assign_submission((int) $students[0]->id, $assign);
+        $proc->set_reviewerid((int) $other->id);
+        $proc->process_submission_ai_review((int) $rows[$students[0]->id]->id);
+
+        $this->assertSame([(int) $other->id], $this->charged);
+    }
+
+    /**
+     * A refused autograde is not a failure: the row waits, one task is put back at the reset, one notice.
+     */
+    public function test_refused_autograde_waits_and_puts_the_task_back_at_the_reset(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $this->fake_ai_client(true);
+        $sink = $this->redirectMessages();
+
+        [$assign, $students, $teacher] = $this->create_scenario(2, true);
+        $cmid = (int) $assign->get_course_module()->id;
+        foreach ($students as $student) {
+            $task = new task\process_submission_ai();
+            $task->set_custom_data(['userid' => $student->id, 'cmid' => $cmid]);
+            $task->execute();
+        }
+
+        $this->assertSame(2, $DB->count_records('local_assign_ai_pending', ['status' => assign_submission::STATUS_QUEUED]));
+        $this->assertSame(0, $DB->count_records('local_assign_ai_pending', ['status' => assign_submission::STATUS_FAILED]));
+        $row = $DB->get_record('local_assign_ai_pending', ['userid' => $students[0]->id], '*', MUST_EXIST);
+        $this->assertNotEmpty($row->errormessage);
+        $this->assertSame(0, (int) $row->retries);
+
+        $tasks = $this->put_back_tasks(task\process_submission_ai::class);
+        $this->assertCount(2, $tasks);
+        foreach ($tasks as $task) {
+            $this->assertSame(1, request_limit::waits_of($task));
+            $this->assertGreaterThan(time() + request_limit::FALLBACK_WAIT - 5, $task->get_next_run_time());
+        }
+
+        // The teacher is told once, not once per student.
+        $messages = $this->own_messages($sink);
+        $this->assertCount(1, $messages);
+        $this->assertEquals($teacher->id, $messages[0]->useridto);
+    }
+
+    /**
+     * After the waits are used up the refusal is reported as a normal failure.
+     */
+    public function test_refusal_becomes_a_failure_after_the_maximum_waits(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $this->fake_ai_client(true);
+        $this->redirectMessages();
+
+        [$assign, $students] = $this->create_scenario(1, true);
+        $proc = new assign_submission((int) $students[0]->id, $assign);
+        $proc->set_limit_waits(request_limit::MAX_WAITS);
+        $this->assertNull($proc->process_submission_ai());
+        $this->resetDebugging();
+
+        $this->assertSame(1, $DB->count_records('local_assign_ai_pending', ['status' => assign_submission::STATUS_FAILED]));
+    }
+
+    /**
+     * A refused single review keeps its row waiting and never burns the automatic retries.
+     */
+    public function test_refused_review_waits_and_is_not_retried_inside_the_window(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $this->fake_ai_client(true);
+        $this->redirectMessages();
+
+        [$assign, $students, $teacher] = $this->create_scenario(1);
+        $rows = $this->create_rows($assign, $students, assign_submission::STATUS_QUEUED);
+        $row = $rows[$students[0]->id];
+
+        $task = new task\process_review_submission();
+        $task->set_custom_data([
+            'cmid' => $assign->get_course_module()->id,
+            'courseid' => $assign->get_course()->id,
+            'userid' => $students[0]->id,
+            'pendingid' => $row->id,
+            'reviewerid' => $teacher->id,
+        ]);
+        $task->execute();
+        (new task\retry_failed_submissions())->execute();
+
+        $row = $DB->get_record('local_assign_ai_pending', ['id' => $row->id], '*', MUST_EXIST);
+        $this->assertSame(assign_submission::STATUS_QUEUED, $row->status);
+        $this->assertSame(0, (int) $row->retries);
+        $this->assertSame(1, $this->requests);
+        $this->assertCount(1, $this->put_back_tasks(task\process_review_submission::class));
+    }
+
+    /**
+     * "Review all" stops at the first refusal: one request, the rest wait instead of failing.
+     */
+    public function test_review_all_stops_at_the_first_refusal_and_leaves_the_rest_waiting(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $this->fake_ai_client(true);
+        $sink = $this->redirectMessages();
+
+        [$assign, $students, $teacher] = $this->create_scenario(4);
+        $this->create_rows($assign, $students, assign_submission::STATUS_QUEUED);
+
+        $task = new task\process_all_submissions();
+        $task->set_custom_data([
+            'cmid' => $assign->get_course_module()->id,
+            'courseid' => $assign->get_course()->id,
+            'reviewerid' => $teacher->id,
+        ]);
+        $task->execute();
+        $this->expectOutputRegex('/request limit reached/');
+
+        $this->assertSame(1, $this->requests);
+        $this->assertSame(4, $DB->count_records('local_assign_ai_pending', ['status' => assign_submission::STATUS_QUEUED]));
+        $this->assertSame(0, $DB->count_records('local_assign_ai_pending', ['status' => assign_submission::STATUS_FAILED]));
+        foreach ($DB->get_records('local_assign_ai_pending') as $row) {
+            $this->assertNotEmpty($row->errormessage);
+        }
+        $this->assertCount(1, $this->put_back_tasks(task\process_all_submissions::class));
+        $this->assertCount(1, $this->own_messages($sink));
+    }
+
+    /**
+     * The deferred queue keeps a refused item unprocessed, due at the reset, and asks the grader once.
+     */
+    public function test_deferred_queue_does_not_mark_a_refused_item_processed(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $this->fake_ai_client(true);
+        $this->redirectMessages();
+
+        [$assign, $students] = $this->create_scenario(3, true);
+        $cmid = (int) $assign->get_course_module()->id;
+        foreach ($students as $student) {
+            $DB->insert_record('local_assign_ai_queue', (object) [
+                'type' => 'submission',
+                'payload' => json_encode(['userid' => $student->id, 'cmid' => $cmid]),
+                'timecreated' => time(),
+                'timetoprocess' => time() - 10,
+                'processed' => 0,
+            ]);
+        }
+
+        (new task\process_ai_queue())->execute();
+
+        // The grader reached the limit with the first item; the others are not even sent.
+        $this->assertSame(1, $this->requests);
+        $this->assertSame(3, $DB->count_records('local_assign_ai_queue', ['processed' => 0]));
+        $this->assertSame(0, $DB->count_records_select('local_assign_ai_queue', 'timetoprocess < ?', [time() + 60]));
+        foreach ($DB->get_records('local_assign_ai_queue') as $item) {
+            $this->assertSame(1, (int) json_decode($item->payload)->limitwaits);
+        }
+    }
+}

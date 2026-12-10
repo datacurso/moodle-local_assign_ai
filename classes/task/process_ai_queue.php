@@ -65,6 +65,7 @@ class process_ai_queue extends \core\task\scheduled_task {
             20
         );
 
+        $blocked = [];
         foreach ($items as $item) {
             $data = json_decode($item->payload);
 
@@ -118,7 +119,21 @@ class process_ai_queue extends \core\task\scheduled_task {
                     }
 
                     $submissionprocessor = new \local_assign_ai\assign_submission($userid, $assign);
-                    $submissionprocessor->process_submission_ai();
+                    $charged = $submissionprocessor->get_charged_userid();
+                    if (isset($blocked[$charged])) {
+                        // This grader already reached the request limit in this run: do not ask again.
+                        $this->defer_item($item, $data, $blocked[$charged]);
+                        continue;
+                    }
+
+                    $submissionprocessor->set_limit_waits((int) ($data->limitwaits ?? 0));
+                    $resetat = $submissionprocessor->process_submission_ai();
+                    if ($resetat !== null) {
+                        // Refused by the request limit: the item is not processed, it is tried again at the reset.
+                        $blocked[$charged] = $resetat;
+                        $this->defer_item($item, $data, $resetat);
+                        continue;
+                    }
                 }
 
                 $item->processed = 1;
@@ -127,5 +142,22 @@ class process_ai_queue extends \core\task\scheduled_task {
                 debugging('Error processing Assign AI queue: ' . $e->getMessage(), DEBUG_DEVELOPER);
             }
         }
+    }
+
+    /**
+     * Leave a queue item unprocessed until the request limit window ends.
+     *
+     * @param \stdClass $item Queue row.
+     * @param \stdClass $data Decoded payload of the row.
+     * @param int $resetat Unix time the item is tried again.
+     * @return void
+     */
+    private function defer_item(\stdClass $item, \stdClass $data, int $resetat): void {
+        global $DB;
+
+        $data->limitwaits = (int) ($data->limitwaits ?? 0) + 1;
+        $item->payload = json_encode($data);
+        $item->timetoprocess = $resetat;
+        $DB->update_record('local_assign_ai_queue', $item);
     }
 }
