@@ -21,6 +21,7 @@ defined('MOODLE_INTERNAL') || die();
 require_once($CFG->dirroot . '/mod/assign/locallib.php');
 
 use local_assign_ai\local\provider_dependency;
+use local_assign_ai\local\request_limit;
 use core\task\adhoc_task;
 use local_assign_ai\api\client;
 
@@ -102,7 +103,17 @@ class process_all_submissions extends adhoc_task {
                     !empty($pending->submissionid) ? (int) $pending->submissionid : null
                 );
                 $proc->set_reviewerid($reviewerid);
-                $proc->process_submission_ai_review($pending->id);
+                $proc->set_limit_waits(request_limit::waits_of($this));
+                $resetat = $proc->process_submission_ai_review($pending->id);
+                if ($resetat !== null) {
+                    // The request limit is reached: stop the batch. The rows left stay waiting (not failed)
+                    // and the whole batch runs again when the window ends.
+                    $this->hold_remaining($pendings, (int) $pending->id, $resetat);
+                    request_limit::put_back($this, $resetat);
+                    mtrace('Assign AI: request limit reached, ' . $processed . ' processed, the rest waits until ' .
+                        userdate($resetat, get_string('strftimedatetime', 'langconfig')) . '.');
+                    return;
+                }
 
                 $processed++;
                 $params = [
@@ -118,5 +129,33 @@ class process_all_submissions extends adhoc_task {
         }
 
         mtrace(get_string('aitaskdone', 'local_assign_ai', $processed));
+    }
+
+    /**
+     * Mark the rows of the batch that were not reached as waiting for the request limit.
+     *
+     * @param \stdClass[] $pendings Rows of the batch.
+     * @param int $refusedid Row the limit refused, already marked.
+     * @param int $resetat Unix time the batch runs again.
+     * @return void
+     */
+    private function hold_remaining(array $pendings, int $refusedid, int $resetat): void {
+        global $DB;
+
+        $message = get_string('limitwait_status', 'local_assign_ai', userdate(
+            $resetat,
+            get_string('strftimedatetime', 'langconfig')
+        ));
+        foreach ($pendings as $pending) {
+            if ((int) $pending->id === $refusedid) {
+                continue;
+            }
+            $current = $DB->get_record('local_assign_ai_pending', ['id' => $pending->id], 'id, status');
+            if ($current && (string) $current->status === \local_assign_ai\assign_submission::STATUS_QUEUED) {
+                \local_assign_ai\assign_submission::update_pending_submission((int) $pending->id, [
+                    'errormessage' => $message,
+                ]);
+            }
+        }
     }
 }
