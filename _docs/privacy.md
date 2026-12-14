@@ -72,6 +72,21 @@ whitelisted field is not declared or a declared field is not whitelisted.
 Files are sent only when the student actually uploaded files for the submission, because
 they are the object of grading; a text-only submission sends no files.
 
+## Who owns the pseudonym, and what the service keeps
+
+- The `userid` token identifies the **teacher who requested the review** (or, for the scheduled
+  automatic grading, the configured grader), not the student. The student's Moodle id is used
+  only as a last resort when there is neither a teacher nor a configured grader. So the teacher
+  is the owner of the pseudonym, and a deletion or export request on the service side "by
+  student pseudonym" would find nothing: the student's token is not sent.
+- The Datacurso AI service **does not store submissions**: the text and files are processed in
+  memory for the duration of the request and passed to the external AI model. Its logs keep
+  only counts, file types and sizes, and statuses; never the text, file names or student name.
+  The only record kept by pseudonym is a credit counter per licence, site, reviewing teacher and
+  service, written only when a usage limit is active.
+- What the external AI model retains is governed by the service's contract with its provider,
+  not by this plugin.
+
 ## Provider retention, location and data subject rights
 
 Retention periods, storage locations and the handling of data subject requests on the

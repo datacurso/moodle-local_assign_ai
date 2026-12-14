@@ -83,4 +83,27 @@ final class privacy_external_location_test extends \advanced_testcase {
         $this->assertStringContainsString('retention', $summary);
         $this->assertStringContainsString('location', $summary);
     }
+
+    /**
+     * LAA-PRIV-004: The location summary states that the service does not store submissions and only
+     * keeps a credit counter per reviewing teacher.
+     */
+    public function test_summary_states_the_service_does_not_store_submissions(): void {
+        $summary = get_string($this->get_declared_location()->get_summary(), 'local_assign_ai');
+
+        $this->assertStringContainsString('does not store submissions', $summary);
+        $this->assertStringContainsString('credit counter', $summary);
+    }
+
+    /**
+     * LAA-PRIV-004: The userid declaration states that the teacher (or configured grader) owns the
+     * pseudonym and that the student is only the last-resort fallback.
+     */
+    public function test_userid_declaration_states_the_teacher_owns_the_pseudonym(): void {
+        $fields = $this->get_declared_location()->get_privacy_fields();
+        $text = get_string($fields['userid'], 'local_assign_ai');
+
+        $this->assertStringContainsString('teacher who requested the review', $text);
+        $this->assertStringContainsString('last resort', $text);
+    }
 }
