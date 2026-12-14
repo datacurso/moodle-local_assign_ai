@@ -41,6 +41,12 @@ final class request_limit {
     /** Provider error code of a refused request. */
     public const ERROR_CODE = 'error_ratelimit_exceeded';
 
+    /** Provider error code of a request refused because the user already has one in flight. */
+    public const IN_PROGRESS_CODE = 'error_request_in_progress';
+
+    /** Seconds to wait when a request in progress does not tell when it may be tried again. */
+    public const IN_PROGRESS_WAIT = MINSECS;
+
     /** Seconds to wait when the provider does not tell when the window ends. */
     public const FALLBACK_WAIT = 15 * MINSECS;
 
@@ -48,15 +54,50 @@ final class request_limit {
     public const MAX_WAITS = 12;
 
     /**
-     * Whether an error is the provider refusing a request because of the request limit.
+     * Whether an error is the provider refusing a request because of the request limit or a request in progress.
      *
      * @param \Throwable $e The error.
      * @return bool
      */
     public static function is_refusal(\Throwable $e): bool {
+        return self::is_limit($e) || self::is_in_progress($e);
+    }
+
+    /**
+     * Whether an error is the provider refusing a request because the request limit was reached.
+     *
+     * @param \Throwable $e The error.
+     * @return bool
+     */
+    private static function is_limit(\Throwable $e): bool {
         return $e instanceof \moodle_exception
             && $e->module === 'aiprovider_datacurso'
             && $e->errorcode === self::ERROR_CODE;
+    }
+
+    /**
+     * Whether an error is the provider refusing a request because the user already has one in flight.
+     *
+     * @param \Throwable $e The error.
+     * @return bool
+     */
+    public static function is_in_progress(\Throwable $e): bool {
+        return $e instanceof \moodle_exception
+            && $e->module === 'aiprovider_datacurso'
+            && $e->errorcode === self::IN_PROGRESS_CODE;
+    }
+
+    /**
+     * Moment the service said the user may try again, or 0 when the error does not carry it.
+     *
+     * @param \Throwable $e The error.
+     * @return int Unix time.
+     */
+    private static function service_reset_time(\Throwable $e): int {
+        if (!property_exists($e, 'resetat')) {
+            return 0;
+        }
+        return (int) $e->resetat;
     }
 
     /**
@@ -72,6 +113,13 @@ final class request_limit {
             return null;
         }
         $now ??= time();
+        $servicereset = self::service_reset_time($e);
+        if (self::is_in_progress($e)) {
+            return $servicereset > $now ? $servicereset : $now + self::IN_PROGRESS_WAIT;
+        }
+        if ($servicereset > $now) {
+            return $servicereset;
+        }
         $resetat = self::provider_reset_time($userid);
         return $resetat > $now ? $resetat : $now + self::FALLBACK_WAIT;
     }

@@ -53,7 +53,7 @@ final class request_limit_test extends \advanced_testcase {
      * @param bool $refuse Whether every request is refused by the limit.
      * @return void
      */
-    private function fake_ai_client(bool $refuse): void {
+    private function fake_ai_client(bool $refuse, ?\Throwable $failure = null): void {
         global $USER;
 
         if (!class_exists(\aiprovider_datacurso\httpclient\ai_services_api::class)) {
@@ -65,13 +65,18 @@ final class request_limit_test extends \advanced_testcase {
             ->disableOriginalConstructor()
             ->onlyMethods(['request'])
             ->getMock();
-        $spy->method('request')->willReturnCallback(function () use ($refuse): array {
+        $spy->method('request')->willReturnCallback(function () use ($refuse, $failure): array {
             global $USER;
             $this->requests++;
             // The provider charges the current user when the payload carries a pseudonym.
             $this->charged[] = (int) $USER->id;
             if ($refuse) {
-                throw new \moodle_exception('error_ratelimit_exceeded', 'aiprovider_datacurso', '', '1 January 2030, 10:00');
+                throw $failure ?? new \moodle_exception(
+                    'error_ratelimit_exceeded',
+                    'aiprovider_datacurso',
+                    '',
+                    '1 January 2030, 10:00'
+                );
             }
             return ['reply' => 'ok', 'grade' => 5];
         });
@@ -437,5 +442,58 @@ final class request_limit_test extends \advanced_testcase {
         foreach ($DB->get_records('local_assign_ai_queue') as $item) {
             $this->assertSame(1, (int) json_decode($item->payload)->limitwaits);
         }
+    }
+
+    /**
+     * The moment the service gives is used, not the fixed wait.
+     */
+    public function test_reset_time_uses_the_moment_the_service_gave(): void {
+        $e = new \aiprovider_datacurso\local\request_limit_exceeded(5000);
+        $this->assertSame(5000, request_limit::refusal_reset_time($e, 3, 1000));
+    }
+
+    /**
+     * A moment already past is not trusted: the fixed wait applies.
+     */
+    public function test_reset_time_in_the_past_falls_back_to_the_fixed_wait(): void {
+        $e = new \aiprovider_datacurso\local\request_limit_exceeded(900);
+        $this->assertSame(1000 + request_limit::FALLBACK_WAIT, request_limit::refusal_reset_time($e, 3, 1000));
+    }
+
+    /**
+     * A request in progress is a refusal with a short wait, and is told apart from the limit.
+     */
+    public function test_request_in_progress_is_a_refusal_with_a_short_wait(): void {
+        $inprogress = new \aiprovider_datacurso\local\request_in_progress(1005);
+        $this->assertTrue(request_limit::is_refusal($inprogress));
+        $this->assertTrue(request_limit::is_in_progress($inprogress));
+        $this->assertFalse(request_limit::is_in_progress(new \moodle_exception('error_ratelimit_exceeded', 'aiprovider_datacurso', '', 'x')));
+        $this->assertSame(1005, request_limit::refusal_reset_time($inprogress, 3, 1000));
+
+        $stale = new \aiprovider_datacurso\local\request_in_progress(900);
+        $this->assertSame(1000 + request_limit::IN_PROGRESS_WAIT, request_limit::refusal_reset_time($stale, 3, 1000));
+    }
+
+    /**
+     * A request in progress waits a short time, stays queued and does not alarm the grader.
+     */
+    public function test_request_in_progress_waits_shortly_without_a_notice(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $this->fake_ai_client(true, new \aiprovider_datacurso\local\request_in_progress(time() + 5));
+        $sink = $this->redirectMessages();
+
+        [$assign, $students] = $this->create_scenario(1, true);
+        $task = new task\process_submission_ai();
+        $task->set_custom_data(['userid' => $students[0]->id, 'cmid' => (int) $assign->get_course_module()->id]);
+        $task->execute();
+
+        $this->assertSame(1, $DB->count_records('local_assign_ai_pending', ['status' => assign_submission::STATUS_QUEUED]));
+        $tasks = $this->put_back_tasks(task\process_submission_ai::class);
+        $this->assertCount(1, $tasks);
+        $this->assertLessThan(time() + request_limit::FALLBACK_WAIT, $tasks[0]->get_next_run_time());
+        $this->assertCount(0, $this->own_messages($sink));
     }
 }
