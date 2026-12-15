@@ -90,9 +90,10 @@ final class request_limit_test extends \advanced_testcase {
      *
      * @param int $students Number of students with a submission.
      * @param bool $autograde Whether autograde is on.
+     * @param bool $withgrader Whether a grader is configured for the assignment.
      * @return array [assign, students, teacher]
      */
-    private function create_scenario(int $students = 1, bool $autograde = false): array {
+    private function create_scenario(int $students = 1, bool $autograde = false, bool $withgrader = true): array {
         global $DB;
 
         $course = $this->getDataGenerator()->create_course();
@@ -114,7 +115,8 @@ final class request_limit_test extends \advanced_testcase {
         ]);
         $instanceid = (int) $assign->get_instance()->id;
         $DB->set_field('local_assign_ai_config', 'autograde', $autograde ? 1 : 0, ['assignmentid' => $instanceid]);
-        $DB->set_field('local_assign_ai_config', 'graderid', $teacher->id, ['assignmentid' => $instanceid]);
+        $graderid = $withgrader ? (int) $teacher->id : null;
+        $DB->set_field('local_assign_ai_config', 'graderid', $graderid, ['assignmentid' => $instanceid]);
 
         $list = [];
         for ($i = 0; $i < $students; $i++) {
@@ -284,6 +286,37 @@ final class request_limit_test extends \advanced_testcase {
         $proc->process_submission_ai_review((int) $rows[$students[0]->id]->id);
 
         $this->assertSame([(int) $other->id], $this->charged);
+    }
+
+    /**
+     * With no reviewer and no configured grader the student is charged, and the transfer event has no actor.
+     *
+     * Characterises the fallback of the charged user (user id 0 for the configured grader): the request is made as
+     * the student whose work it is, never as the cron administrator, and the event keeps the student as the related
+     * user with the system (0) as actor.
+     */
+    public function test_without_reviewer_or_grader_the_student_is_charged_and_the_event_has_no_actor(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $this->fake_ai_client(false);
+
+        [$assign, $students] = $this->create_scenario(1, true, false);
+        $proc = new assign_submission((int) $students[0]->id, $assign);
+        $sink = $this->redirectEvents();
+
+        $proc->process_submission_ai();
+        $events = array_values(array_filter(
+            $sink->get_events(),
+            static fn($event) => $event instanceof \local_assign_ai\event\submission_sent_to_ai
+        ));
+        $sink->close();
+
+        $this->assertSame((int) $students[0]->id, $proc->get_charged_userid());
+        $this->assertSame([(int) $students[0]->id], $this->charged);
+        $this->assertCount(1, $events);
+        $this->assertEquals(0, $events[0]->userid);
+        $this->assertSame((int) $students[0]->id, (int) $events[0]->relateduserid);
+        $this->resetDebugging();
     }
 
     /**
