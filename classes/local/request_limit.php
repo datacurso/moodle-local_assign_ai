@@ -47,6 +47,12 @@ final class request_limit {
     /** Seconds to wait when a request in progress does not tell when it may be tried again. */
     public const IN_PROGRESS_WAIT = MINSECS;
 
+    /** Fewest seconds ahead a moment given by the service is trusted. */
+    public const MIN_WAIT = 30;
+
+    /** Most seconds ahead a moment given by the service is trusted. */
+    public const MAX_WAIT = DAYSECS;
+
     /** Seconds to wait when the provider does not tell when the window ends. */
     public const FALLBACK_WAIT = 15 * MINSECS;
 
@@ -88,16 +94,24 @@ final class request_limit {
     }
 
     /**
-     * Moment the service said the user may try again, or 0 when the error does not carry it.
+     * Moment the service said the user may try again, or 0 when it is missing or out of range.
+     *
+     * A moment less than MIN_WAIT or more than MAX_WAIT seconds ahead (a past, zero, negative or absurd
+     * value from a broken or hostile service) is not trusted.
      *
      * @param \Throwable $e The error.
+     * @param int $now Current time.
      * @return int Unix time.
      */
-    private static function service_reset_time(\Throwable $e): int {
-        if (!property_exists($e, 'resetat')) {
+    private static function service_reset_time(\Throwable $e, int $now): int {
+        if (!property_exists($e, 'resetat') || !is_int($e->resetat)) {
             return 0;
         }
-        return (int) $e->resetat;
+        $resetat = $e->resetat;
+        if ($resetat < $now + self::MIN_WAIT || $resetat > $now + self::MAX_WAIT) {
+            return 0;
+        }
+        return $resetat;
     }
 
     /**
@@ -113,11 +127,11 @@ final class request_limit {
             return null;
         }
         $now ??= time();
-        $servicereset = self::service_reset_time($e);
+        $servicereset = self::service_reset_time($e, $now);
         if (self::is_in_progress($e)) {
-            return $servicereset > $now ? $servicereset : $now + self::IN_PROGRESS_WAIT;
+            return $servicereset > 0 ? $servicereset : $now + self::IN_PROGRESS_WAIT;
         }
-        if ($servicereset > $now) {
+        if ($servicereset > 0) {
             return $servicereset;
         }
         $resetat = self::provider_reset_time($userid);
