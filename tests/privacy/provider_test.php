@@ -57,7 +57,7 @@ final class provider_test extends \core_privacy\tests\provider_testcase {
         $this->assertNotNull($external, 'An external_location for the AI provider must be declared.');
         $fields = $external->get_privacy_fields();
         $this->assertArrayHasKey('userid', $fields);
-        $this->assertArrayHasKey('submission_text', $fields);
+        $this->assertArrayHasKey('submission_assign', $fields);
         $this->assertArrayHasKey('submission_files', $fields);
     }
 

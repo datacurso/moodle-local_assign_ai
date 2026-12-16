@@ -93,15 +93,25 @@ class provider implements
             'privacy:metadata:local_assign_ai_queue'
         );
 
-        // The submission data is sent to an external AI provider for grading/feedback.
+        // The submission data is sent to an external AI provider for grading/feedback. Every field of
+        // payload_anonymizer::ALLOWED_FIELDS is declared here under the same key (checked by a test).
         $collection->add_external_location_link(
             'datacurso_ai',
             [
+                'course_id' => 'privacy:metadata:datacurso_ai:course_id',
+                'course' => 'privacy:metadata:datacurso_ai:course',
+                'assignment_title' => 'privacy:metadata:datacurso_ai:assignment_title',
+                'assignment_description' => 'privacy:metadata:datacurso_ai:assignment_description',
+                'assignment_activity_instructions' => 'privacy:metadata:datacurso_ai:assignment_activity_instructions',
+                'rubric' => 'privacy:metadata:datacurso_ai:rubric',
+                'assessment_guide' => 'privacy:metadata:datacurso_ai:assessment_guide',
                 'userid' => 'privacy:metadata:datacurso_ai:userid',
                 'student_name' => 'privacy:metadata:datacurso_ai:student_name',
-                'submission_text' => 'privacy:metadata:datacurso_ai:submission_text',
+                'submission_assign' => 'privacy:metadata:datacurso_ai:submission_assign',
                 'submission_files' => 'privacy:metadata:datacurso_ai:submission_files',
-                'course_activity' => 'privacy:metadata:datacurso_ai:course_activity',
+                'maximum_grade' => 'privacy:metadata:datacurso_ai:maximum_grade',
+                'prompt' => 'privacy:metadata:datacurso_ai:prompt',
+                'lang' => 'privacy:metadata:datacurso_ai:lang',
             ],
             'privacy:metadata:datacurso_ai'
         );
