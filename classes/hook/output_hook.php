@@ -19,7 +19,6 @@ namespace local_assign_ai\hook;
 use local_assign_ai\local\provider_dependency;
 use core\hook\output\before_footer_html_generation;
 
-
 /**
  * Hook to inject the AI script before the footer.
  *

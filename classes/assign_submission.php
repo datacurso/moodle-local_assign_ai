@@ -1045,7 +1045,6 @@ class assign_submission {
         return [
             'course_id' => $course->id,
             'course' => $course->fullname,
-            'assignment_id' => $assignment->id,
             'assignment_title' => $assignment->name,
             'assignment_description' => $assignment->intro,
             'assignment_activity_instructions' => $assignment->activity ?? '',

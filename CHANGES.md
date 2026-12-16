@@ -1,3 +1,9 @@
+## [Unreleased]
+
+### Changed
+
+- Privacy declaration: the external location of the Privacy API and `_docs/privacy.md` now state that the Datacurso AI service does not store submissions (it only keeps a credit counter per reviewing teacher) and that the owner of the `userid` pseudonym is the teacher who requested the review (or the configured grader), not the student (`privacy_external_location_test::test_summary_states_the_service_does_not_store_submissions`, `privacy_external_location_test::test_userid_declaration_states_the_teacher_owns_the_pseudonym`)
+
 ## [1.2.4] - 2026-11-27
 
 **Compatibility note:** This version is compatible only with **Moodle 4.5**.

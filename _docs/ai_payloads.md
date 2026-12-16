@@ -43,10 +43,9 @@ each field.
 
 ```json
 {
-  "course_id": 12,
-  "course": "Course name",
-  "assignment_id": 34,
-  "assignment_title": "Essay 1",
+  "course_id": 0,
+  "course": "[COURSE]",
+  "assignment_title": "[ASSIGNMENT]",
   "assignment_description": "Write about...",
   "assignment_activity_instructions": "Include references in APA format...",
   "rubric": null,
@@ -67,10 +66,9 @@ When the assignment uses a rubric, `rubric` is populated and `assessment_guide` 
 
 ```json
 {
-  "course_id": 12,
-  "course": "Course name",
-  "assignment_id": 34,
-  "assignment_title": "Essay 1",
+  "course_id": 0,
+  "course": "[COURSE]",
+  "assignment_title": "[ASSIGNMENT]",
   "assignment_description": "Write about...",
   "assignment_activity_instructions": "Include references in APA format...",
   "rubric": {
@@ -112,10 +110,9 @@ When the assignment uses a marking guide, `assessment_guide` is populated and `r
 
 ```json
 {
-  "course_id": 12,
-  "course": "Course name",
-  "assignment_id": 34,
-  "assignment_title": "Essay 1",
+  "course_id": 0,
+  "course": "[COURSE]",
+  "assignment_title": "[ASSIGNMENT]",
   "assignment_description": "Write about...",
   "assignment_activity_instructions": "Include references in APA format...",
   "rubric": null,
