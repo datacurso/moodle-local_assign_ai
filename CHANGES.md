@@ -1,3 +1,20 @@
+## [2.0.2] - 2026-12-15
+
+**Compatibility note:** This version is compatible from **Moodle 5.0** to **Moodle 5.3**.
+
+Brings release 1.2.5 of the Moodle 4.5 line to the Moodle 5.0 to 5.3 line, with no code adaptation.
+
+### Changed
+
+- LAA-PRIV-004: The data sent to the AI service is minimised. The assignment id is no longer sent, and the course id, the course name and the assignment name are replaced by the neutral value `0` and the placeholders `[COURSE]` and `[ASSIGNMENT]`, because the service schema still requires those three keys but does not need the real values to grade. The real course and assignment names are substituted back into the AI reply on the site. The outbound whitelist (`payload_anonymizer::ALLOWED_FIELDS`) now holds only what the service needs to grade (`payload_anonymizer_test::test_allowlist_is_the_minimum_needed_to_grade`, `payload_anonymizer_test::test_course_and_assignment_identity_is_replaced_by_neutral_values`, `payload_anonymizer_test::test_course_and_assignment_placeholders_are_restored_in_the_reply`, `payload_anonymizer_test::test_course_module_id_and_assignment_id_are_not_sent`, `assign_submission_test`)
+- LAA-PRIV-004: The Privacy API now declares every field sent to the AI service. The external location `datacurso_ai` lists, under the same key, each whitelisted field (`course_id`, `course`, `assignment_title`, `assignment_description`, `assignment_activity_instructions`, `rubric`, `assessment_guide`, `userid`, `student_name`, `submission_assign`, `submission_files`, `maximum_grade`, `prompt`, `lang`) with its own string in every language pack, replacing the previous partial list; `_docs/privacy.md` and `_docs/ai_payloads.md` match. A test fails when a whitelisted field is not declared or a declared field is not whitelisted (`privacy_external_location_test::test_declared_fields_match_the_outbound_whitelist`, `privacy_external_location_test::test_declared_strings_exist_in_english`, `privacy_external_location_test::test_summary_states_retention_and_location_owner`)
+- LAA-PRIV-004: The privacy declaration (external location of the Privacy API and `_docs/privacy.md`) states that the Datacurso AI service does not store submissions (it only keeps a credit counter per reviewing teacher) and that the owner of the `userid` pseudonym is the teacher who requested the review (or the configured grader), not the student; the student identifier is used only as a last resort when there is neither (`privacy_external_location_test::test_summary_states_the_service_does_not_store_submissions`, `privacy_external_location_test::test_userid_declaration_states_the_teacher_owns_the_pseudonym`)
+- LAA-AUD-017: The capabilities `local/assign_ai:review`, `local/assign_ai:viewdetails` and `local/assign_ai:changestatus` declare `RISK_PERSONAL`, because they send or expose student work and AI feedback, so the role override screens warn the administrator before granting them; no student archetype receives them by default (`capability_definition_test::test_capability_declares_the_personal_data_risk`, `capability_definition_test::test_no_student_archetype_receives_a_capability`)
+
+### Fixed
+
+- LAA-AUD-016: The student full name written inside the submission text is replaced by the `[STUDENT_NAME]` placeholder before sending, ignoring case and the amount of whitespace between the name parts, and is restored in the AI reply on the site. Before, only the `student_name` field was replaced. Other names in the text are left untouched (`payload_anonymizer_test::test_student_name_inside_the_submission_text_is_replaced`, `payload_anonymizer_test::test_submission_text_without_the_student_name_is_unchanged`)
+
 ## [2.0.1] - 2026-12-03
 
 **Compatibility note:** This version is compatible from **Moodle 5.0** to **Moodle 5.3**.
