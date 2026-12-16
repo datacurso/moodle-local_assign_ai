@@ -23,10 +23,9 @@ outbound contract cannot grow silently when the internal payload builder changes
 
 | Field | Justification |
 | --- | --- |
-| `course_id` | Numeric course id; lets the service group reviews per course. Not personal data. |
-| `course` | Course full name; gives the model subject context for the feedback. |
-| `assignment_id` | Numeric assign instance id; identifies the activity being graded. Not personal data. |
-| `assignment_title` | Assignment name; context for the feedback. |
+| `course_id` | **Neutral value** `0`; the service schema still requires the key, but the real course id is not needed to grade and is not sent. |
+| `course` | **Placeholder** `[COURSE]`; the real course name is not needed to grade and is not sent. |
+| `assignment_title` | **Placeholder** `[ASSIGNMENT]`; the real assignment name is not needed to grade and is not sent. |
 | `assignment_description` | Assignment description written by the teacher; defines what is being assessed. |
 | `assignment_activity_instructions` | Activity instructions written by the teacher; defines what is being assessed. |
 | `rubric` | The rubric definition (criteria and levels), when the assignment uses one; required to grade per criterion. |
@@ -38,6 +37,10 @@ outbound contract cannot grow silently when the internal payload builder changes
 | `maximum_grade` | Maximum grade or number of scale points; bounds the proposed grade. |
 | `prompt` | Additional grading instructions written by the teacher for this assignment. |
 | `lang` | Language requested for the generated feedback. |
+
+Every field above is also declared, under the same key, in the external location
+`datacurso_ai` of the Privacy API (`classes/privacy/provider.php`); a unit test fails when a
+whitelisted field is not declared or a declared field is not whitelisted.
 
 ## Pseudonymised and anonymised fields
 
@@ -56,12 +59,33 @@ outbound contract cannot grow silently when the internal payload builder changes
   provider, and the anonymiser unit tests bind a fake so they do not depend on the installed provider version. The
   provider's HTTP client applies the same helper again, so a raw id can never leave even if a
   caller bypasses the plugin boundary.
+- `course_id`, `course` and `assignment_title` are replaced by the neutral value `0` and the
+  placeholders `[COURSE]` and `[ASSIGNMENT]` before sending (the service requires the three keys
+  but uses the texts only as context in the prompt). The real texts are substituted back into the
+  AI reply on the site. The assignment id (`assignment_id`) and the course module id (`cmi_id`)
+  are not sent at all.
 - `student_name` is replaced by the placeholder `[STUDENT_NAME]` before sending. The real
   name is kept on the site only, and is substituted back into the AI reply after it returns
-  (`payload_anonymizer::deanonymize_text()`). The placeholder and its restore are plugin-owned.
+  (`payload_anonymizer::deanonymize_text()`). The same placeholder also replaces the full name
+  when the student writes it inside the submission text (ignoring case). The placeholder and its restore are plugin-owned.
 
 Files are sent only when the student actually uploaded files for the submission, because
 they are the object of grading; a text-only submission sends no files.
+
+## Who owns the pseudonym, and what the service keeps
+
+- The `userid` token identifies the **teacher who requested the review** (or, for the scheduled
+  automatic grading, the configured grader), not the student. The student's Moodle id is used
+  only as a last resort when there is neither a teacher nor a configured grader. So the teacher
+  is the owner of the pseudonym, and a deletion or export request on the service side "by
+  student pseudonym" would find nothing: the student's token is not sent.
+- The Datacurso AI service **does not store submissions**: the text and files are processed in
+  memory for the duration of the request and passed to the external AI model. Its logs keep
+  only counts, file types and sizes, and statuses; never the text, file names or student name.
+  The only record kept by pseudonym is a credit counter per licence, site, reviewing teacher and
+  service, written only when a usage limit is active.
+- What the external AI model retains is governed by the service's contract with its provider,
+  not by this plugin.
 
 ## Provider retention, location and data subject rights
 
