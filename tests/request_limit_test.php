@@ -39,7 +39,7 @@ final class request_limit_test extends \advanced_testcase {
     use \mod_assign_test_generator;
 
     /** @var int Next filler assign id; assignment_config caches by assign id across tests. */
-    private static int $nextassignid = 4100;
+    private static int $nextassignid = 20100;
 
     /** @var int Requests that reached the faked client. */
     private int $requests = 0;
