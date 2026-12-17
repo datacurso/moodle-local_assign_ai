@@ -84,6 +84,9 @@ class assign_submission {
         'error_rubricmismatch',
     ];
 
+    /** Error codes (component aiprovider_datacurso) that waiting never fixes: the license or the signature is refused. */
+    private const TERMINAL_PROVIDER_ERROR_CODES = ['request_site_limit_reached', 'request_signature_invalid'];
+
     /**
      * Statuses considered "active" (still part of the review pipeline, not yet frozen as history).
      *
@@ -592,6 +595,8 @@ class assign_submission {
         }
         return ($e->module === 'local_assign_ai'
                 && in_array($e->errorcode, self::TERMINAL_ERROR_CODES, true))
+            || ($e->module === 'aiprovider_datacurso'
+                && in_array($e->errorcode, self::TERMINAL_PROVIDER_ERROR_CODES, true))
             || self::is_service_payload_rejection($e);
     }
 

@@ -310,6 +310,45 @@ final class payload_limit_and_review_failures_test extends \advanced_testcase {
     }
 
     /**
+     * Refusals of the provider that waiting never fixes.
+     *
+     * @return array<string, array{0: string}>
+     */
+    public static function provider_terminal_refusals(): array {
+        return [
+            'license over its site limit' => ['request_site_limit_reached'],
+            'signature not accepted' => ['request_signature_invalid'],
+        ];
+    }
+
+    /**
+     * A license over its site limit and a refused signature are terminal: no automatic retry.
+     *
+     * @dataProvider provider_terminal_refusals
+     * @covers ::register_failure
+     * @param string $errorcode Error code the provider raises.
+     */
+    public function test_provider_refusals_that_waiting_does_not_fix_are_not_retried(string $errorcode): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $this->expectOutputRegex('/.*/s');
+        $this->fake_ai_client(function () use ($errorcode): array {
+            throw new \moodle_exception($errorcode, 'aiprovider_datacurso');
+        });
+
+        [$assign, $student, , $record] = $this->create_scenario();
+        $record = $this->run_review($assign, $student, $record);
+        (new retry_failed_submissions())->execute();
+        $this->resetDebugging();
+
+        $record = $DB->get_record('local_assign_ai_pending', ['id' => $record->id], '*', MUST_EXIST);
+        $this->assertSame(assign_submission::STATUS_FAILED, $record->status);
+        $this->assertSame(retry_failed_submissions::MAX_RETRIES, (int) $record->retries);
+    }
+
+    /**
      * A transient 502/503/504 stays retryable by the automatic retry task.
      *
      * @covers ::register_failure
