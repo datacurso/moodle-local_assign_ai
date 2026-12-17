@@ -47,6 +47,12 @@ final class request_limit {
     /** Seconds to wait when a request in progress does not tell when it may be tried again. */
     public const IN_PROGRESS_WAIT = MINSECS;
 
+    /** Provider error code of a request refused because the request counter of the service could not decide. */
+    public const UNAVAILABLE_CODE = 'request_limit_unavailable';
+
+    /** Seconds to wait when the request counter of the service could not decide; the service gives no moment. */
+    public const UNAVAILABLE_WAIT = 5 * MINSECS;
+
     /** Fewest seconds ahead a moment given by the service is trusted. */
     public const MIN_WAIT = 30;
 
@@ -60,13 +66,42 @@ final class request_limit {
     public const MAX_WAITS = 12;
 
     /**
-     * Whether an error is the provider refusing a request because of the request limit or a request in progress.
+     * Whether an error is the provider refusing a request because of the request limit, a request in progress or a
+     * request counter that could not decide.
+     *
+     * A license over its site limit and a signature that was not accepted are not here: they do not pass with time.
      *
      * @param \Throwable $e The error.
      * @return bool
      */
     public static function is_refusal(\Throwable $e): bool {
-        return self::is_limit($e) || self::is_in_progress($e);
+        return self::is_limit($e) || self::is_passing($e);
+    }
+
+    /**
+     * Whether an error is a refusal that passes with a short wait: a request in progress, or a request counter that
+     * could not decide. Nothing was done, so the teachers are not told.
+     *
+     * @param \Throwable $e The error.
+     * @return bool
+     */
+    public static function is_passing(\Throwable $e): bool {
+        return self::is_in_progress($e) || self::is_unavailable($e);
+    }
+
+    /**
+     * Whether an error is the provider refusing a request because the request counter of the service could not decide.
+     *
+     * The provider raises this refusal under the code of its generic HTTP error, so it is told apart by its class too.
+     *
+     * @param \Throwable $e The error.
+     * @return bool
+     */
+    public static function is_unavailable(\Throwable $e): bool {
+        return $e instanceof \moodle_exception
+            && $e->module === 'aiprovider_datacurso'
+            && ($e->errorcode === self::UNAVAILABLE_CODE
+                || $e instanceof \aiprovider_datacurso\local\request_limit_unavailable);
     }
 
     /**
@@ -130,6 +165,9 @@ final class request_limit {
         $servicereset = self::service_reset_time($e, $now);
         if (self::is_in_progress($e)) {
             return $servicereset > 0 ? $servicereset : $now + self::IN_PROGRESS_WAIT;
+        }
+        if (self::is_unavailable($e)) {
+            return $now + self::UNAVAILABLE_WAIT;
         }
         if ($servicereset > 0) {
             return $servicereset;

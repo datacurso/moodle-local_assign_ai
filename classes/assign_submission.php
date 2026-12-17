@@ -357,7 +357,7 @@ class assign_submission {
             self::upsert_attempt_record($recorddata);
         }
 
-        if (request_limit::is_in_progress($e)) {
+        if (request_limit::is_passing($e)) {
             return $resetat;
         }
 
