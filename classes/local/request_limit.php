@@ -53,7 +53,7 @@ final class request_limit {
     /** Most seconds ahead a moment given by the service is trusted. */
     public const MAX_WAIT = DAYSECS;
 
-    /** Seconds to wait when the provider does not tell when the window ends. */
+    /** Seconds to wait when the service does not tell when the window ends. */
     public const FALLBACK_WAIT = 15 * MINSECS;
 
     /** Times one piece of work is put back for the reset before it is reported as failed. */
@@ -134,34 +134,7 @@ final class request_limit {
         if ($servicereset > 0) {
             return $servicereset;
         }
-        $resetat = self::provider_reset_time($userid);
-        return $resetat > $now ? $resetat : $now + self::FALLBACK_WAIT;
-    }
-
-    /**
-     * End of the current window of a user, read from the counter of the AI provider.
-     *
-     * @param int $userid User the requests are charged to.
-     * @return int Unix time, 0 when the provider does not expose it (older provider, service side refusal).
-     */
-    private static function provider_reset_time(int $userid): int {
-        global $DB;
-
-        $limiter = '\\aiprovider_datacurso\\local\\request_limiter';
-        $settings = '\\aiprovider_datacurso\\local\\limit_settings';
-        try {
-            if ($userid <= 0 || !class_exists($limiter) || !class_exists($settings) || !defined($limiter . '::TABLE')) {
-                return 0;
-            }
-            $row = $DB->get_record(constant($limiter . '::TABLE'), ['userid' => $userid, 'service' => self::SERVICE]);
-            if (!$row) {
-                return 0;
-            }
-            $config = $settings::get_request_settings(self::SERVICE);
-            return (int) $row->windowstart + $settings::window_seconds($config['windowvalue'], $config['windowunit']);
-        } catch (\Throwable $e) {
-            return 0;
-        }
+        return $now + self::FALLBACK_WAIT;
     }
 
     /**

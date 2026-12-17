@@ -195,9 +195,9 @@ final class request_limit_test extends \advanced_testcase {
     }
 
     /**
-     * Without a counter to read, the plugin waits a fixed time; never zero.
+     * Without a reset time from the service, the plugin waits a fixed time; never zero.
      */
-    public function test_reset_time_falls_back_when_the_provider_has_no_counter(): void {
+    public function test_reset_time_falls_back_when_the_service_gives_none(): void {
         $this->resetAfterTest();
         $e = new \moodle_exception('error_ratelimit_exceeded', 'aiprovider_datacurso', '', 'x');
         $user = $this->getDataGenerator()->create_user();
@@ -205,20 +205,15 @@ final class request_limit_test extends \advanced_testcase {
     }
 
     /**
-     * With a counter, the reset time is the end of the window of the charged user.
+     * A row left in the old counter table by an earlier provider is never read: the services count now.
      */
-    public function test_reset_time_reads_the_window_end_from_the_provider_counter(): void {
+    public function test_reset_time_ignores_the_old_counter_table(): void {
         global $DB;
 
         $this->resetAfterTest();
-        if (!class_exists(\aiprovider_datacurso\local\request_limiter::class)) {
-            $this->markTestSkipped('The provider request limiter is not available.');
-        }
         $user = $this->getDataGenerator()->create_user();
-        $settings = \aiprovider_datacurso\local\limit_settings::get_request_settings(request_limit::SERVICE);
-        $window = \aiprovider_datacurso\local\limit_settings::window_seconds($settings['windowvalue'], $settings['windowunit']);
         $start = time() - 60;
-        $DB->insert_record(\aiprovider_datacurso\local\request_limiter::TABLE, (object) [
+        $DB->insert_record('aiprovider_datacurso_reqlimit', (object) [
             'userid' => $user->id,
             'service' => request_limit::SERVICE,
             'windowstart' => $start,
@@ -227,7 +222,7 @@ final class request_limit_test extends \advanced_testcase {
         ]);
 
         $e = new \moodle_exception('error_ratelimit_exceeded', 'aiprovider_datacurso', '', 'x');
-        $this->assertSame($start + $window, request_limit::refusal_reset_time($e, (int) $user->id));
+        $this->assertSame(1000 + request_limit::FALLBACK_WAIT, request_limit::refusal_reset_time($e, (int) $user->id, 1000));
     }
 
     /**
