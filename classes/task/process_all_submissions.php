@@ -142,10 +142,7 @@ class process_all_submissions extends adhoc_task {
     private function hold_remaining(array $pendings, int $refusedid, int $resetat): void {
         global $DB;
 
-        $message = get_string('limitwait_status', 'local_assign_ai', userdate(
-            $resetat,
-            get_string('strftimedatetime', 'langconfig')
-        ));
+        $message = \local_assign_ai\local\request_limit::wait_reason($resetat);
         foreach ($pendings as $pending) {
             if ((int) $pending->id === $refusedid) {
                 continue;

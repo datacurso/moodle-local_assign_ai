@@ -65,6 +65,9 @@ final class request_limit {
     /** Times one piece of work is put back for the reset before it is reported as failed. */
     public const MAX_WAITS = 12;
 
+    /** @var string Start of the value a pending row stores while it waits for the limit, followed by the unix time. */
+    private const WAIT_REASON_PREFIX = 'limitwait:';
+
     /**
      * Whether an error is the provider refusing a request because of the request limit, a request in progress or a
      * request counter that could not decide.
@@ -202,6 +205,50 @@ final class request_limit {
     }
 
     /**
+     * What a pending row stores while it waits for the request limit: the moment, not a text.
+     *
+     * The text depends on who reads it, so it is built when it is shown, see {@see self::reason_text()}.
+     *
+     * @param int $resetat Unix time the work is tried again.
+     * @return string
+     */
+    public static function wait_reason(int $resetat): string {
+        return self::WAIT_REASON_PREFIX . $resetat;
+    }
+
+    /**
+     * The text of the error of a pending row, in the language and time zone of the current user.
+     *
+     * A row that waits for the limit stores {@see self::wait_reason()}; any other value (an error text, or a
+     * waiting reason stored as text by an earlier version) is returned as it is.
+     *
+     * @param string|null $stored Value of the errormessage field.
+     * @return string
+     */
+    public static function reason_text(?string $stored): string {
+        $stored = (string) $stored;
+        if (preg_match('/^' . preg_quote(self::WAIT_REASON_PREFIX, '/') . '(\d{1,12})$/', $stored, $matches)) {
+            return get_string('limitwait_status', 'local_assign_ai', self::format_time((int) $matches[1]));
+        }
+        return $stored;
+    }
+
+    /**
+     * A moment as a date and time, in the time zone of a user.
+     *
+     * @param int $time Unix time.
+     * @param \stdClass|null $user The user, the current user by default.
+     * @return string
+     */
+    private static function format_time(int $time, ?\stdClass $user = null): string {
+        return userdate(
+            $time,
+            get_string('strftimedatetime', 'langconfig'),
+            $user ? \core_date::get_user_timezone($user) : 99
+        );
+    }
+
+    /**
      * Notify a user, once per window, that work was put on hold by the request limit.
      *
      * One notice per activity until the window ends, so a class submitting at once sends one message.
@@ -218,24 +265,33 @@ final class request_limit {
             return false;
         }
 
-        $when = userdate($resetat, get_string('strftimedatetime', 'langconfig'));
+        // The notice is written in the language and time zone of its recipient, not of the process that sends it.
+        $previouslang = force_current_language((string) ($recipient->lang ?? ''));
+        try {
+            $subject = get_string('limitwait_subject', 'local_assign_ai', $title);
+            $body = get_string('limitwait_body', 'local_assign_ai', (object) [
+                'assignment' => $title,
+                'when' => self::format_time($resetat, $recipient),
+            ]);
+            $linkname = get_string('limitwait_link', 'local_assign_ai');
+        } finally {
+            force_current_language($previouslang);
+        }
+
         $message = new \core\message\message();
         $message->component = 'local_assign_ai';
         // The existing provider is reused: a new one needs a plugin upgrade to be registered.
         $message->name = 'gradingfailed';
         $message->userfrom = \core_user::get_noreply_user();
         $message->userto = $recipient;
-        $message->subject = get_string('limitwait_subject', 'local_assign_ai', $title);
-        $message->fullmessage = get_string('limitwait_body', 'local_assign_ai', (object) [
-            'assignment' => $title,
-            'when' => $when,
-        ]);
+        $message->subject = $subject;
+        $message->fullmessage = $body;
         $message->fullmessageformat = FORMAT_PLAIN;
         $message->fullmessagehtml = '';
         $message->smallmessage = $message->subject;
         $message->notification = 1;
         $message->contexturl = (new \moodle_url('/local/assign_ai/history.php', ['id' => $cmid]))->out(false);
-        $message->contexturlname = get_string('limitwait_link', 'local_assign_ai');
+        $message->contexturlname = $linkname;
         message_send($message);
         return true;
     }

@@ -346,10 +346,7 @@ class assign_submission {
 
         $waiting = [
             'status' => self::STATUS_QUEUED,
-            'errormessage' => get_string('limitwait_status', 'local_assign_ai', userdate(
-                $resetat,
-                get_string('strftimedatetime', 'langconfig')
-            )),
+            'errormessage' => request_limit::wait_reason($resetat),
         ];
         if ($pendingid) {
             self::update_pending_submission($pendingid, $waiting);

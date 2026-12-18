@@ -336,7 +336,8 @@ final class request_limit_test extends \advanced_testcase {
         $this->assertSame(2, $DB->count_records('local_assign_ai_pending', ['status' => assign_submission::STATUS_QUEUED]));
         $this->assertSame(0, $DB->count_records('local_assign_ai_pending', ['status' => assign_submission::STATUS_FAILED]));
         $row = $DB->get_record('local_assign_ai_pending', ['userid' => $students[0]->id], '*', MUST_EXIST);
-        $this->assertNotEmpty($row->errormessage);
+        // The row keeps the moment, not a text: each viewer reads it in the language and time zone of the viewer.
+        $this->assertMatchesRegularExpression('/^limitwait:\d+$/', $row->errormessage);
         $this->assertSame(0, (int) $row->retries);
 
         $tasks = $this->put_back_tasks(task\process_submission_ai::class);
@@ -613,5 +614,107 @@ final class request_limit_test extends \advanced_testcase {
             3,
             1000
         ));
+    }
+
+    /**
+     * Make the process run like the cron of a Spanish site on a server in London: Spanish, London time, nobody logged in.
+     *
+     * @return void
+     */
+    private function simulate_cron_in_spanish(): void {
+        global $CFG;
+        $langdir = $CFG->dataroot . '/lang/es';
+        if (!is_dir($langdir)) {
+            mkdir($langdir, $CFG->directorypermissions, true);
+        }
+        file_put_contents(
+            $langdir . '/langconfig.php',
+            "<?php\n\$string['thislanguage'] = 'Espanol';\n\$string['thislanguageint'] = 'Spanish';\n"
+            . "\$string['strftimedatetime'] = '%d de %B de %Y, %H:%M';\n"
+        );
+        get_string_manager()->reset_caches();
+        $CFG->lang = 'es';
+        $CFG->timezone = 'Europe/London';
+        $this->setUser(0);
+    }
+
+    /**
+     * A user who lives in Bogota and reads the given language.
+     *
+     * @param string $lang Language of the user.
+     * @return \stdClass
+     */
+    private function create_bogota_user(string $lang): \stdClass {
+        global $DB;
+        $user = $this->getDataGenerator()->create_user(['timezone' => 'America/Bogota']);
+        $DB->set_field('user', 'lang', $lang, ['id' => $user->id]);
+        return \core_user::get_user($user->id);
+    }
+
+    /**
+     * The wait notice is written for the teacher who receives it, whatever the language and time zone of the
+     * background process that sends it.
+     */
+    public function test_wait_notice_uses_the_language_and_time_zone_of_the_teacher(): void {
+        global $CFG;
+
+        $this->resetAfterTest();
+        $this->simulate_cron_in_spanish();
+        $teacher = $this->create_bogota_user('en');
+        $sink = $this->redirectMessages();
+
+        $this->assertTrue(request_limit::notify_once((int) $teacher->id, 77, 'Essay', 1893495600));
+
+        $messages = $this->own_messages($sink);
+        $this->assertCount(1, $messages);
+        $this->assertSame('AI review on hold: Essay', $messages[0]->subject);
+        $this->assertStringContainsString('1 January 2030, 6:00 AM', $messages[0]->fullmessage);
+        $this->assertSame('es', $CFG->lang, 'The process language is restored after the notice.');
+    }
+
+    /**
+     * A teacher who reads Spanish keeps getting the wait notice in Spanish, in the time of the teacher.
+     */
+    public function test_wait_notice_of_a_spanish_teacher_is_in_spanish(): void {
+        $this->resetAfterTest();
+        $this->simulate_cron_in_spanish();
+        $teacher = $this->create_bogota_user('es');
+        $sink = $this->redirectMessages();
+
+        request_limit::notify_once((int) $teacher->id, 78, 'Ensayo', 1893495600);
+
+        $messages = $this->own_messages($sink);
+        $this->assertCount(1, $messages);
+        $this->assertStringContainsString('Revisión con IA en espera', $messages[0]->subject);
+        $this->assertStringContainsString('06:00', $messages[0]->fullmessage);
+    }
+
+    /**
+     * The reason stored in a row is rendered when it is shown: in the language and time zone of the viewer.
+     */
+    public function test_stored_wait_reason_is_rendered_for_the_viewer(): void {
+        $this->resetAfterTest();
+        $this->simulate_cron_in_spanish();
+        $stored = request_limit::wait_reason(1893495600);
+
+        $this->setUser($this->create_bogota_user('en'));
+        $english = request_limit::reason_text($stored);
+        $this->assertStringContainsString('Waiting for the AI request limit', $english);
+        $this->assertStringContainsString('1 January 2030, 6:00 AM', $english);
+
+        $this->setUser($this->create_bogota_user('es'));
+        $spanish = request_limit::reason_text($stored);
+        $this->assertStringContainsString('Esperando el límite de solicitudes de IA', $spanish);
+        $this->assertStringContainsString('06:00', $spanish);
+    }
+
+    /**
+     * A reason stored as text before this change, or any other error text, is shown as it is.
+     */
+    public function test_reason_text_keeps_rows_stored_as_text(): void {
+        $legacy = 'Esperando el límite de solicitudes de IA. Se intentará de nuevo automáticamente después del 1 de enero.';
+        $this->assertSame($legacy, request_limit::reason_text($legacy));
+        $this->assertSame('', request_limit::reason_text(null));
+        $this->assertSame('limitwait:abc', request_limit::reason_text('limitwait:abc'));
     }
 }
