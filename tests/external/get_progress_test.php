@@ -146,4 +146,33 @@ final class get_progress_test extends \advanced_testcase {
         $this->assertSame([], get_progress::execute([$pendingid]));
         $this->assertSame([], get_progress::execute([$absentid]));
     }
+
+    /**
+     * A row that waits for the request limit is reported with its reason in the language and time zone of the caller.
+     *
+     * @covers ::execute
+     */
+    public function test_waiting_reason_is_written_for_the_caller(): void {
+        global $DB;
+        $this->resetAfterTest();
+
+        $student = $this->getDataGenerator()->create_user();
+        [$course, $pendingid] = $this->create_record($student);
+        $DB->update_record('local_assign_ai_pending', (object) [
+            'id' => $pendingid,
+            'status' => assign_submission::STATUS_QUEUED,
+            'errormessage' => \local_assign_ai\local\request_limit::wait_reason(1893495600),
+        ]);
+        $teacher = $this->getDataGenerator()->create_and_enrol($course, 'editingteacher', [
+            'lang' => 'en',
+            'timezone' => 'America/Bogota',
+        ]);
+        $this->setUser($teacher);
+
+        $result = get_progress::execute([$pendingid]);
+
+        $this->assertCount(1, $result);
+        $this->assertStringContainsString('Waiting for the AI request limit', $result[0]['errormessage']);
+        $this->assertStringContainsString('1 January 2030, 6:00 AM', $result[0]['errormessage']);
+    }
 }

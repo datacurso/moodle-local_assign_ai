@@ -112,3 +112,9 @@ Below is the general workflow:
    The final view shows the full AI-generated textual feedback alongside the corresponding grade. This allows the teacher to see how the AI justified its evaluation based on the assignment’s learning criteria.
 
    ![Grade_view_feedback](./_docs/images/local_assign_ai_grade_view_feedback.png)
+
+## Request limit
+
+The AI provider counts the requests of every user before they leave the site. For this plugin the limit is **on by default: 100 requests per user per hour**, counted per teacher: the teacher who asks for a review, or the grader configured in the assignment for the automatic grading. The student never uses the quota. The site administrator can change the value, or turn the limit off, in the settings of the AI provider (Datacurso).
+
+When the limit is reached nothing fails: "Review all" stops, the rows left show the status "waiting for limit", and they are sent again automatically when the window ends. The grader receives one notification per assignment and window.

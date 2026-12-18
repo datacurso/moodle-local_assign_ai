@@ -20,6 +20,7 @@ use assign;
 use html_writer;
 use local_assign_ai\assign_submission;
 use local_assign_ai\grading\feedback_applier;
+use local_assign_ai\local\request_limit;
 use moodle_url;
 
 defined('MOODLE_INTERNAL') || die();
@@ -276,6 +277,15 @@ class review_table extends \table_sql {
         }
 
         if ($status === assign_submission::STATUS_QUEUED) {
+            // A queued row with a text is waiting for the request limit window to end.
+            $waiting = trim(request_limit::reason_text($row->errormessage ?? ''));
+            if ($waiting !== '') {
+                return $this->render_state(
+                    'badge bg-warning',
+                    get_string('aistatus_waitinglimit_short', 'local_assign_ai'),
+                    $waiting
+                );
+            }
             return $this->render_state(
                 'badge bg-warning',
                 get_string('aistatus_queued_short', 'local_assign_ai'),
@@ -301,7 +311,7 @@ class review_table extends \table_sql {
         }
 
         if ($status === assign_submission::STATUS_FAILED) {
-            $errormessage = trim((string) ($row->errormessage ?? ''));
+            $errormessage = trim(request_limit::reason_text($row->errormessage ?? ''));
             return $this->render_state(
                 'badge bg-danger',
                 get_string('statuserror', 'local_assign_ai'),

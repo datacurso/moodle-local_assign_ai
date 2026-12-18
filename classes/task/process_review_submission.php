@@ -21,6 +21,7 @@ defined('MOODLE_INTERNAL') || die();
 require_once($CFG->dirroot . '/mod/assign/locallib.php');
 
 use local_assign_ai\local\provider_dependency;
+use local_assign_ai\local\request_limit;
 use core\task\adhoc_task;
 use local_assign_ai\assign_submission;
 
@@ -101,7 +102,12 @@ class process_review_submission extends adhoc_task {
             $targetsid = $current->submissionid ? (int) $current->submissionid : null;
             $proc = new assign_submission((int) $data->userid, $assign, $targetsid);
             $proc->set_reviewerid(isset($data->reviewerid) ? (int) $data->reviewerid : null);
-            $proc->process_submission_ai_review((int) $data->pendingid);
+            $proc->set_limit_waits(request_limit::waits_of($this));
+            $resetat = $proc->process_submission_ai_review((int) $data->pendingid);
+            if ($resetat !== null) {
+                // Refused by the request limit: run again when the window ends instead of retrying inside it.
+                request_limit::put_back($this, $resetat);
+            }
         } catch (\Throwable $e) {
             // Log the failure (marks the record as failed) so it shows in the AI history report.
             assign_submission::register_failure($e, (int) $data->pendingid);
