@@ -51,6 +51,7 @@ final class request_limit_test extends \advanced_testcase {
      * Replace the AI client with one that either answers or is refused by the request limit.
      *
      * @param bool $refuse Whether every request is refused by the limit.
+     * @param \Throwable|null $failure Error to raise instead of answering, when given.
      * @return void
      */
     private function fake_ai_client(bool $refuse, ?\Throwable $failure = null): void {
