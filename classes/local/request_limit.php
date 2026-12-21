@@ -228,23 +228,30 @@ final class request_limit {
     public static function reason_text(?string $stored): string {
         $stored = (string) $stored;
         if (preg_match('/^' . preg_quote(self::WAIT_REASON_PREFIX, '/') . '(\d{1,12})$/', $stored, $matches)) {
-            return get_string('limitwait_status', 'local_assign_ai', self::format_time((int) $matches[1]));
+            return get_string('limitwait_status', 'local_assign_ai', self::describe_retry_time((int) $matches[1]));
         }
         return $stored;
     }
 
     /**
-     * A moment as a date and time, in the time zone of a user.
+     * The moment the work is tried again, ready to be placed inside a sentence.
+     *
+     * The AI Provider words it relative to now ("today at ...", "tomorrow at ...", "on Monday 21 December at ...")
+     * without the year, in the current language. A provider without that helper gets "after <date and time>".
      *
      * @param int $time Unix time.
-     * @param \stdClass|null $user The user, the current user by default.
+     * @param \stdClass|null $user User whose time zone is used, the current user by default.
      * @return string
      */
-    private static function format_time(int $time, ?\stdClass $user = null): string {
-        return userdate(
-            $time,
-            get_string('strftimedatetime', 'langconfig'),
-            $user ? \core_date::get_user_timezone($user) : 99
+    private static function describe_retry_time(int $time, ?\stdClass $user = null): string {
+        $timezone = $user ? \core_date::get_user_timezone($user) : 99;
+        if (class_exists(\aiprovider_datacurso\local\reset_time::class)) {
+            return \aiprovider_datacurso\local\reset_time::format($time, null, $timezone);
+        }
+        return get_string(
+            'limitwait_after',
+            'local_assign_ai',
+            userdate($time, get_string('strftimedatetime', 'langconfig'), $timezone)
         );
     }
 
@@ -271,7 +278,7 @@ final class request_limit {
             $subject = get_string('limitwait_subject', 'local_assign_ai', $title);
             $body = get_string('limitwait_body', 'local_assign_ai', (object) [
                 'assignment' => $title,
-                'when' => self::format_time($resetat, $recipient),
+                'when' => self::describe_retry_time($resetat, $recipient),
             ]);
             $linkname = get_string('limitwait_link', 'local_assign_ai');
         } finally {

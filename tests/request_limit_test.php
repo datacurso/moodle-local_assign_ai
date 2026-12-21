@@ -692,8 +692,34 @@ final class request_limit_test extends \advanced_testcase {
         $messages = $this->own_messages($sink);
         $this->assertCount(1, $messages);
         $this->assertSame('AI review on hold: Essay', $messages[0]->subject);
-        $this->assertStringContainsString('1 January 2030, 6:00 AM', $messages[0]->fullmessage);
+        $this->assertStringContainsString('1 January', $messages[0]->fullmessage);
+        $this->assertStringContainsString('6:00 AM', $messages[0]->fullmessage);
         $this->assertSame('es', $CFG->lang, 'The process language is restored after the notice.');
+    }
+
+    /**
+     * The notice tells the moment as the AI Provider words it: relative to now and without the year.
+     */
+    public function test_wait_notice_tells_the_time_in_the_short_format_of_the_provider(): void {
+        $this->require_request_limit();
+        $this->resetAfterTest();
+        $this->simulate_cron_in_spanish();
+        $teacher = $this->create_bogota_user('en');
+        $sink = $this->redirectMessages();
+
+        request_limit::notify_once((int) $teacher->id, 79, 'Essay', 1893495600);
+        $tomorrow = usergetdate(time() + DAYSECS, 'America/Bogota');
+        $soon = make_timestamp($tomorrow['year'], $tomorrow['mon'], $tomorrow['mday'], 15, 30, 0, 'America/Bogota');
+        request_limit::notify_once((int) $teacher->id, 80, 'Essay', $soon);
+
+        $messages = $this->own_messages($sink);
+        $this->assertCount(2, $messages);
+        $this->assertStringContainsString(
+            'sent again automatically on Tuesday 1 January at 6:00 AM.',
+            $messages[0]->fullmessage
+        );
+        $this->assertStringNotContainsString('2030', $messages[0]->fullmessage);
+        $this->assertStringContainsString('sent again automatically tomorrow at 3:30 PM.', $messages[1]->fullmessage);
     }
 
     /**
@@ -710,7 +736,7 @@ final class request_limit_test extends \advanced_testcase {
         $messages = $this->own_messages($sink);
         $this->assertCount(1, $messages);
         $this->assertStringContainsString('Revisión con IA en espera', $messages[0]->subject);
-        $this->assertStringContainsString('06:00', $messages[0]->fullmessage);
+        $this->assertStringContainsString('6:00', $messages[0]->fullmessage);
     }
 
     /**
@@ -724,12 +750,13 @@ final class request_limit_test extends \advanced_testcase {
         $this->setUser($this->create_bogota_user('en'));
         $english = request_limit::reason_text($stored);
         $this->assertStringContainsString('Waiting for the AI request limit', $english);
-        $this->assertStringContainsString('1 January 2030, 6:00 AM', $english);
+        $this->assertStringContainsString('1 January', $english);
+        $this->assertStringContainsString('6:00 AM', $english);
 
         $this->setUser($this->create_bogota_user('es'));
         $spanish = request_limit::reason_text($stored);
         $this->assertStringContainsString('Esperando el límite de solicitudes de IA', $spanish);
-        $this->assertStringContainsString('06:00', $spanish);
+        $this->assertStringContainsString('6:00', $spanish);
     }
 
     /**

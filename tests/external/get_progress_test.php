@@ -173,6 +173,7 @@ final class get_progress_test extends \advanced_testcase {
 
         $this->assertCount(1, $result);
         $this->assertStringContainsString('Waiting for the AI request limit', $result[0]['errormessage']);
-        $this->assertStringContainsString('1 January 2030, 6:00 AM', $result[0]['errormessage']);
+        $this->assertStringContainsString('1 January', $result[0]['errormessage']);
+        $this->assertStringContainsString('6:00 AM', $result[0]['errormessage']);
     }
 }
