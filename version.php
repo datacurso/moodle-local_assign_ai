@@ -31,5 +31,5 @@ $plugin->requires = 2024100700; // Moodle 4.5.
 $plugin->maturity = MATURITY_STABLE;
 $plugin->supported = [405, 405];
 $plugin->dependencies = [
-    'aiprovider_datacurso' => 2026110400,
+    'aiprovider_datacurso' => 2026121800,
 ];
