@@ -38,6 +38,20 @@ require_once($CFG->dirroot . '/mod/assign/tests/generator.php');
 final class request_limit_test extends \advanced_testcase {
     use \mod_assign_test_generator;
 
+    /**
+     * Skip the current test when the installed AI provider predates the request limit v2 (2026121800).
+     *
+     * The CI pipeline does not install declared dependencies, so without this guard the tests that build the
+     * refusals of the provider die with "Class not found" instead of reporting that they could not run.
+     *
+     * @return void
+     */
+    private function require_request_limit(): void {
+        if (!class_exists(\aiprovider_datacurso\local\request_limit_exceeded::class)) {
+            $this->markTestSkipped('aiprovider_datacurso with the request limit v2 is not installed.');
+        }
+    }
+
     /** @var int Next filler assign id; assignment_config caches by assign id across tests. */
     private static int $nextassignid = 20100;
 
@@ -209,6 +223,7 @@ final class request_limit_test extends \advanced_testcase {
      * A row left in the old counter table by an earlier provider is never read: the services count now.
      */
     public function test_reset_time_ignores_the_old_counter_table(): void {
+        $this->require_request_limit();
         global $DB;
 
         $this->resetAfterTest();
@@ -478,6 +493,7 @@ final class request_limit_test extends \advanced_testcase {
      * The moment the service gives is used, not the fixed wait.
      */
     public function test_reset_time_uses_the_moment_the_service_gave(): void {
+        $this->require_request_limit();
         $e = new \aiprovider_datacurso\local\request_limit_exceeded(5000);
         $this->assertSame(5000, request_limit::refusal_reset_time($e, 3, 1000));
     }
@@ -486,6 +502,7 @@ final class request_limit_test extends \advanced_testcase {
      * A moment already past is not trusted: the fixed wait applies.
      */
     public function test_reset_time_in_the_past_falls_back_to_the_fixed_wait(): void {
+        $this->require_request_limit();
         $e = new \aiprovider_datacurso\local\request_limit_exceeded(900);
         $this->assertSame(1000 + request_limit::FALLBACK_WAIT, request_limit::refusal_reset_time($e, 3, 1000));
     }
@@ -494,6 +511,7 @@ final class request_limit_test extends \advanced_testcase {
      * A request in progress is a refusal with a short wait, and is told apart from the limit.
      */
     public function test_request_in_progress_is_a_refusal_with_a_short_wait(): void {
+        $this->require_request_limit();
         $inprogress = new \aiprovider_datacurso\local\request_in_progress(1500);
         $this->assertTrue(request_limit::is_refusal($inprogress));
         $this->assertTrue(request_limit::is_in_progress($inprogress));
@@ -509,6 +527,7 @@ final class request_limit_test extends \advanced_testcase {
      * signature that was not accepted are not, because waiting does not fix them.
      */
     public function test_request_counter_unavailable_is_a_refusal_with_a_short_wait(): void {
+        $this->require_request_limit();
         $unavailable = new \aiprovider_datacurso\local\request_limit_unavailable();
         $this->assertTrue(request_limit::is_refusal($unavailable));
         $this->assertFalse(request_limit::is_in_progress($unavailable));
@@ -527,6 +546,7 @@ final class request_limit_test extends \advanced_testcase {
      * A request counter that could not decide waits, stays queued and does not alarm the grader.
      */
     public function test_request_counter_unavailable_waits_without_a_notice(): void {
+        $this->require_request_limit();
         global $DB;
 
         $this->resetAfterTest();
@@ -550,6 +570,7 @@ final class request_limit_test extends \advanced_testcase {
      * A request in progress waits a short time, stays queued and does not alarm the grader.
      */
     public function test_request_in_progress_waits_shortly_without_a_notice(): void {
+        $this->require_request_limit();
         global $DB;
 
         $this->resetAfterTest();
@@ -576,6 +597,7 @@ final class request_limit_test extends \advanced_testcase {
      * @param int $resetat Moment the service gave.
      */
     public function test_reset_time_out_of_range_falls_back_to_the_fixed_wait(int $resetat): void {
+        $this->require_request_limit();
         $this->resetAfterTest();
         $user = $this->getDataGenerator()->create_user();
         $limit = new \aiprovider_datacurso\local\request_limit_exceeded($resetat);
@@ -605,6 +627,7 @@ final class request_limit_test extends \advanced_testcase {
      * The edges of the range are accepted.
      */
     public function test_reset_time_at_the_edges_of_the_range_is_used(): void {
+        $this->require_request_limit();
         $this->assertSame(1030, request_limit::refusal_reset_time(
             new \aiprovider_datacurso\local\request_limit_exceeded(1030),
             3,
