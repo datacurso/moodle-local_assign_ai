@@ -88,8 +88,9 @@ The site does not rewrite the content of the submission, so:
 - **Not redacted:** images (re-encoded without metadata), scanned PDF pages, pictures inside
   documents, and audio and video, which are forwarded as they are. A name visible or audible in them
   reaches the external AI model.
-- **Not sent to the model:** spreadsheets (XLS, XLSX, ODS), archives, other binary files and corrupt
-  or encrypted PDFs. The review page tells the teacher which files the AI did not consider, and an
+- **Spreadsheets** (XLS, XLSX, ODS) are converted and redacted like the other documents when the
+  service has the converter for them; otherwise they are not sent.
+- **Not sent to the model:** archives, other binary files and corrupt or encrypted PDFs. The review page tells the teacher which files the AI did not consider, and an
   automatic grade is not published in that case.
 
 ## Who owns the pseudonym, and what the service keeps
