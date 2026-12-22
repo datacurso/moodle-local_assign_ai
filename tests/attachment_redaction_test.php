@@ -104,7 +104,7 @@ final class attachment_redaction_test extends \advanced_testcase {
     }
 
     /**
-     * Without attachments there is nothing to redact, so no name is sent.
+     * Without attachments or online text there is nothing to redact, so no name is sent.
      */
     public function test_no_redaction_terms_are_sent_without_attachments(): void {
         $result = payload_anonymizer::anonymize([
@@ -113,6 +113,22 @@ final class attachment_redaction_test extends \advanced_testcase {
         ]);
 
         $this->assertSame([], $result['payload']['redaction_terms']);
+    }
+
+    /**
+     * A first name written in the online text must be hidden too, so text alone carries the terms.
+     */
+    public function test_redaction_terms_are_sent_with_online_text_only(): void {
+        $result = payload_anonymizer::anonymize([
+            'submission_assign' => 'María wrote this.',
+            'submission_files' => [],
+            'redaction_terms' => ['María'],
+        ]);
+        $blank = payload_anonymizer::anonymize(['submission_assign' => "  \n", 'redaction_terms' => ['María']]);
+
+        $this->assertSame(['María'], $result['payload']['redaction_terms']);
+        $this->assertSame('María wrote this.', $result['payload']['submission_assign']);
+        $this->assertSame([], $blank['payload']['redaction_terms']);
     }
 
     /**

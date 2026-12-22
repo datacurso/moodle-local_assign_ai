@@ -53,8 +53,8 @@ class payload_anonymizer {
      * assignment name are replaced by neutral values (see {@see NEUTRAL_VALUES}), because the service
      * schema still requires those three keys.
      *
-     * The attachments are sent under neutral names. Only when there are attachments, the student's
-     * names travel too ({@see redaction_terms}), so the service can redact them inside the files.
+     * The attachments are sent under neutral names. When there is work of the student (files or
+     * online text), the student's names travel too ({@see redaction_terms}), so the service can redact them.
      *
      * @var string[]
      */
@@ -100,7 +100,7 @@ class payload_anonymizer {
      * site-scoped pseudonym of the bound {@see userid_pseudonymiser}, swaps the student
      * name for its placeholder (also inside the submission text), replaces the course and
      * assignment identity by neutral values, renames the attachments and drops the redaction terms
-     * when nothing is attached.
+     * when there is no text and nothing is attached.
      *
      * @param array $payload Original payload.
      * @return array{payload: array, replacements: array<string, string>}
@@ -127,15 +127,19 @@ class payload_anonymizer {
     }
 
     /**
-     * Give the attachments neutral names and keep the redaction terms only when something is attached.
+     * Give the attachments neutral names and keep the redaction terms only when the request carries work of
+     * the student, as files or as online text.
      *
      * @param array $payload Payload being anonymized.
      * @return array
      */
     private static function protect_attachments(array $payload): array {
-        if (!empty($payload['submission_files'])) {
+        $hasfiles = !empty($payload['submission_files']);
+        if ($hasfiles) {
             $payload['submission_files'] = attachment_names::neutralise($payload['submission_files']);
-        } else if (array_key_exists('redaction_terms', $payload)) {
+        }
+        $hastext = trim((string) ($payload['submission_assign'] ?? '')) !== '';
+        if (!$hasfiles && !$hastext && array_key_exists('redaction_terms', $payload)) {
             $payload['redaction_terms'] = [];
         }
         return $payload;
