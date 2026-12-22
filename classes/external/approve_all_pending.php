@@ -21,6 +21,7 @@ defined('MOODLE_INTERNAL') || die();
 require_once($CFG->dirroot . '/mod/assign/locallib.php');
 
 use local_assign_ai\local\provider_dependency;
+use local_assign_ai\local\review_notice;
 use core_external\external_api;
 use core_external\external_function_parameters;
 use core_external\external_value;
@@ -88,7 +89,14 @@ class approve_all_pending extends external_api {
         );
 
         $approved = 0;
+        $skipped = 0;
+        $unredacted = 0;
         foreach ($pendings as $record) {
+            // The AI did not see the whole work: it is approved one by one, after reading it.
+            if (review_notice::blocks_bulk_approval($record->errormessage)) {
+                $skipped++;
+                continue;
+            }
             try {
                 $record->status = 'approve';
                 $record->timemodified = time();
@@ -98,15 +106,30 @@ class approve_all_pending extends external_api {
                 // Apply feedback on approve.
                 feedback_applier::apply_ai_feedback($assign, $record, $USER->id);
                 $approved++;
+                $unredacted += (int) review_notice::names_not_hidden($record->errormessage);
             } catch (\Throwable $e) {
                 // Log the failure (marks the record as failed) and keep approving the rest.
                 assign_submission::register_failure($e, (int) $record->id);
             }
         }
 
+        $messages = [];
+        if ($skipped > 0) {
+            $messages[] = get_string('approveall_skipped', 'local_assign_ai', $skipped);
+        }
+        if ($unredacted > 0) {
+            $messages[] = get_string('approveall_unredacted', 'local_assign_ai', $unredacted);
+        }
+        foreach ($messages as $message) {
+            // Shown on the page the button reloads.
+            \core\notification::warning($message);
+        }
+
         return [
             'status' => 'ok',
             'approved' => $approved,
+            'skipped' => $skipped,
+            'message' => implode(' ', $messages),
         ];
     }
 
@@ -119,6 +142,8 @@ class approve_all_pending extends external_api {
         return new external_single_structure([
             'status' => new external_value(PARAM_TEXT, 'Operation status'),
             'approved' => new external_value(PARAM_INT, 'Number of approved records'),
+            'skipped' => new external_value(PARAM_INT, 'Records left pending because the AI did not see the whole work'),
+            'message' => new external_value(PARAM_TEXT, 'What the teacher is told: records left pending or approved without hidden names'),
         ]);
     }
 }

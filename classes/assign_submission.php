@@ -21,7 +21,10 @@ use local_assign_ai\config\assignment_config;
 use local_assign_ai\grading\advanced_grading;
 use local_assign_ai\grading\feedback_applier;
 use local_assign_ai\local\activity_access;
+use local_assign_ai\local\redaction_terms;
+use local_assign_ai\local\review_notice;
 use local_assign_ai\local\request_limit;
+use local_assign_ai\local\skipped_files;
 use stdClass;
 
 /**
@@ -119,6 +122,9 @@ class assign_submission {
      * where build_payload falls back to the configured graderid.
      */
     private ?int $reviewerid = null;
+
+    /** @var \stored_file[] Files of the last request, in the order sent. */
+    private array $sentfiles = [];
 
     /** @var int Times the work of this submission was already put back because of the request limit. */
     private int $limitwaits = 0;
@@ -244,6 +250,7 @@ class assign_submission {
                 'grade' => null,
                 'rubric_response' => null,
                 'status' => self::STATUS_INITIAL,
+                'errormessage' => null,
             ];
             self::upsert_attempt_record($record);
             return null;
@@ -252,6 +259,7 @@ class assign_submission {
         // Capture any error across the whole pipeline (payload/files, AI call, response
         // parsing, record creation and feedback application) into the log.
         $recordid = null;
+        $response = [];
         try {
             // A delayed autograde can run after the student left the course: do not send it.
             $this->require_active_student();
@@ -296,12 +304,20 @@ class assign_submission {
                 'status' => self::STATUS_APPROVED,
                 'errormessage' => null,
             ];
+            // A grade the teacher has something to check about is never published on its own.
+            $notice = $this->review_notice($response);
+            if ($notice !== null) {
+                $record->status = self::STATUS_PENDING;
+                $record->errormessage = $notice;
+            }
             $recordid = self::upsert_attempt_record($record);
 
             $record = $DB->get_record('local_assign_ai_pending', ['id' => $recordid]);
             $config = assignment_config::get($this->assigninstance->id);
-            if ($record && !empty($config) && !empty($config->graderid)) {
+            if ($notice === null && $record && !empty($config) && !empty($config->graderid)) {
                 feedback_applier::apply_ai_feedback($this->assign, $record, $config->graderid);
+            } else if ($notice !== null && $record) {
+                self::notify_grader($record, 'autogradeheld_subject', 'autogradeheld_body');
             }
         } catch (\Throwable $e) {
             $recorddata = (object) [
@@ -321,7 +337,8 @@ class assign_submission {
                 return $resetat;
             }
             // If a record was already created, mark it failed; otherwise create a failed one.
-            self::register_failure($e, $recordid, $recordid ? null : $recorddata);
+            $stored = $this->review_notice($response, $e);
+            self::register_failure($e, $recordid, $recordid ? null : $recorddata, $stored);
         }
         return null;
     }
@@ -419,6 +436,7 @@ class assign_submission {
 
         // Capture any error across the whole pipeline (payload/files, AI call, response
         // parsing and record update) into the log.
+        $response = [];
         try {
             // A student who left the course since the review was queued is not sent to the AI service.
             $this->require_active_student();
@@ -457,7 +475,7 @@ class assign_submission {
                 'rubric_response' => $rubricresponse,
                 'assessment_guide_response' => $assessmentguideresponse,
                 'status' => self::STATUS_PENDING,
-                'errormessage' => null,
+                'errormessage' => $this->review_notice($response),
             ];
             self::update_pending_submission($existing->id, $data);
         } catch (\Throwable $e) {
@@ -466,7 +484,7 @@ class assign_submission {
             if ($resetat !== null) {
                 return $resetat;
             }
-            self::register_failure($e, $existing->id);
+            self::register_failure($e, $existing->id, null, $this->review_notice($response, $e));
         }
         return null;
     }
@@ -876,15 +894,21 @@ class assign_submission {
      * @param int|null $pendingid Existing pending record to mark as failed, if known.
      * @param stdClass|null $recorddata Data to create a failed record when none exists yet
      *                                  (courseid, assignmentid, userid, title, ...).
+     * @param string|null $stored Value to keep instead of the error text, such as a skipped files notice.
      * @return void
      */
-    public static function register_failure(\Throwable $e, ?int $pendingid = null, ?stdClass $recorddata = null): void {
+    public static function register_failure(
+        \Throwable $e,
+        ?int $pendingid = null,
+        ?stdClass $recorddata = null,
+        ?string $stored = null
+    ): void {
         // Full technical detail goes to the developer log only (protected).
         debugging('local_assign_ai processing failure: ' . $e->getMessage(), DEBUG_DEVELOPER);
 
         // The stored message is teacher-facing (history report, progress bar), so use a
         // sanitised version that never leaks provider/network/internal detail.
-        $uimessage = self::ui_error_message($e);
+        $uimessage = $stored ?? self::ui_error_message($e);
 
         // Retrying cannot fix these: exhaust the automatic retries so the retry task skips the
         // record and the grader is notified right away.
@@ -968,7 +992,7 @@ class assign_submission {
         $a = (object) [
             'assignment' => $record->title,
             'student' => $student ? fullname($student) : $record->userid,
-            'error' => $record->errormessage,
+            'error' => request_limit::reason_text($record->errormessage, $record),
         ];
 
         $message = new \core\message\message();
@@ -1044,18 +1068,8 @@ class assign_submission {
             return [];
         }
 
-        $fs = get_file_storage();
-        $context = \context_module::instance($this->assign->get_course_module()->id);
-        $files = $fs->get_area_files(
-            $context->id,
-            'assignsubmission_file',
-            'submission_files',
-            $this->submission->id,
-            'filename',
-            false
-        );
-
-        $files = array_filter($files, static fn($file) => $file->get_filename() !== '.');
+        $files = skipped_files::submission_files((int) $this->assign->get_course_module()->id, (int) $this->submission->id);
+        $this->sentfiles = $files;
 
         // Guard against payloads the AI service or the proxy in front of it would reject (HTTP 413/400):
         // check the stored sizes before reading any content into memory. The per-file check goes
@@ -1090,6 +1104,26 @@ class assign_submission {
             ];
         }
         return $result;
+    }
+
+    /**
+     * Value that records what the teacher has to check by hand, or null when there is nothing.
+     *
+     * With an error, only a work flagged for manual grading keeps the notice together with its reason.
+     *
+     * @param array $response Normalised client response.
+     * @param \Throwable|null $error Failure of the review, if any.
+     * @return string|null
+     */
+    private function review_notice(array $response, ?\Throwable $error = null): ?string {
+        $errorcode = '';
+        if ($error !== null) {
+            if (empty($response['needs_review']) || !($error instanceof \moodle_exception)) {
+                return null;
+            }
+            $errorcode = $error->errorcode;
+        }
+        return review_notice::stored_value($this->sentfiles, $response, $errorcode);
     }
 
     /**
@@ -1151,6 +1185,8 @@ class assign_submission {
             'student_name' => fullname($this->user),
             'submission_assign' => self::get_submission_text($this->submission),
             'submission_files' => $this->get_submission_files(),
+            // Names the service must hide inside the files; dropped at the boundary when there are none.
+            'redaction_terms' => redaction_terms::for_user($this->user),
             'maximum_grade' => $maxgrade,
             'prompt' => $config->prompt,
             'lang' => $config->lang,

@@ -118,7 +118,7 @@ if ($logid !== null) {
     if (!empty($record->errormessage)) {
         $lines[] = '';
         $lines[] = get_string('logerror', 'local_assign_ai') . ':';
-        $lines[] = \local_assign_ai\local\request_limit::reason_text($record->errormessage);
+        $lines[] = \local_assign_ai\local\request_limit::reason_text($record->errormessage, $record);
     }
 
     // Rubric matching diagnostics: show how each AI criterion resolves against the

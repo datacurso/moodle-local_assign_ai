@@ -78,7 +78,7 @@ class get_progress extends external_api {
         }
 
         [$insql, $inparams] = $DB->get_in_or_equal($pendingids, SQL_PARAMS_NAMED);
-        $fields = 'id, assignmentid, userid, status, grade, errormessage';
+        $fields = 'id, assignmentid, userid, status, grade, errormessage, submissionid';
         $records = $DB->get_records_select('local_assign_ai_pending', "id $insql", $inparams, '', $fields);
 
         $out = [];
@@ -103,11 +103,18 @@ class get_progress extends external_api {
                 continue;
             }
 
+            // A failed row already carries the notice inside its error message.
+            $notice = '';
+            if ($r->status !== \local_assign_ai\assign_submission::STATUS_FAILED) {
+                $notice = (string) \local_assign_ai\local\review_notice::text((string) $r->errormessage, $r);
+            }
+
             $out[] = [
                 'id' => (int)$r->id,
                 'status' => (string)$r->status,
                 'grade' => $r->grade !== null ? (int)$r->grade : null,
-                'errormessage' => \local_assign_ai\local\request_limit::reason_text($r->errormessage ?? ''),
+                'errormessage' => \local_assign_ai\local\request_limit::reason_text($r->errormessage ?? '', $r),
+                'notice' => $notice,
             ];
         }
         return $out;
@@ -123,6 +130,7 @@ class get_progress extends external_api {
             'status' => new external_value(PARAM_TEXT, 'Status value'),
             'grade' => new external_value(PARAM_INT, 'Grade', VALUE_OPTIONAL),
             'errormessage' => new external_value(PARAM_TEXT, 'Error message when the review failed', VALUE_OPTIONAL),
+            'notice' => new external_value(PARAM_TEXT, 'Files the AI could not read, empty when it read all', VALUE_OPTIONAL),
         ]));
     }
 }

@@ -34,6 +34,7 @@ outbound contract cannot grow silently when the internal payload builder changes
 | `student_name` | **Placeholder** `[STUDENT_NAME]` (see below); lets the feedback address the student by name once it is back on the site. |
 | `submission_assign` | The student's online text submission; it is the object of grading. |
 | `submission_files` | The student's uploaded files; they are the object of grading (see below). |
+| `redaction_terms` | **Names of the student**, when the request carries submission text or files, so the service can hide them (see below). Empty otherwise. |
 | `maximum_grade` | Maximum grade or number of scale points; bounds the proposed grade. |
 | `prompt` | Additional grading instructions written by the teacher for this assignment. |
 | `lang` | Language requested for the generated feedback. |
@@ -65,12 +66,39 @@ whitelisted field is not declared or a declared field is not whitelisted.
   AI reply on the site. The assignment id (`assignment_id`) and the course module id (`cmi_id`)
   are not sent at all.
 - `student_name` is replaced by the placeholder `[STUDENT_NAME]` before sending. The real
-  name is kept on the site only, and is substituted back into the AI reply after it returns
-  (`payload_anonymizer::deanonymize_text()`). The same placeholder also replaces the full name
+  name is substituted back into the AI reply (message, rubric and marking guide comments) after it
+  returns (`payload_anonymizer::deanonymize_text()`). The same placeholder also replaces the full name
   when the student writes it inside the submission text (ignoring case). The placeholder and its restore are plugin-owned.
 
 Files are sent only when the student actually uploaded files for the submission, because
 they are the object of grading; a text-only submission sends no files.
+
+## Attachments and the student's name
+
+The site does not rewrite the content of the submission, so:
+
+- Each file is sent as `attachment-<n>.<ext>`; the original file name never leaves the site.
+- When there is submission text or a file, the request carries `redaction_terms`: the full name in both
+  orders, the name fields (first, last, middle, alternate and phonetic names) and each word and hyphen
+  part of them, particles such as "de" or "van" excepted (at most 50 terms). Username, e-mail and ID
+  number are not sent. The real name leaves the site only for this: the service hides these names, and
+  e-mail addresses written in the text, in memory before the AI model reads the work, and does not store
+  or log the terms. The plugin does not log or store them either.
+- **Not hidden:** names visible in images, scanned pages, audio and video, and usernames or ID numbers
+  written in the text.
+- The service confirms the redaction (`redaction_applied`) and says how many matches it hid
+  (`redaction_count`). Without that confirmation, or when the count is above 10 plus one per 200
+  characters of work (a file that is not plain text counts as 3000), no automatic grade is published
+  and the teacher is told why.
+- Redacted: the online text, text and code files, and PDF, Word, PowerPoint, ODT, ODP and RTF
+  documents, which reach the model as page images with the names painted over.
+- **Not redacted:** images (re-encoded without metadata), scanned PDF pages, pictures inside
+  documents, and audio and video, which are forwarded as they are. A name visible or audible in them
+  reaches the external AI model.
+- **Spreadsheets** (XLS, XLSX, ODS) are converted and redacted like the other documents when the
+  service has the converter for them; otherwise they are not sent.
+- **Not sent to the model:** archives, other binary files and corrupt or encrypted PDFs. The review page tells the teacher which files the AI did not consider, and an
+  automatic grade is not published in that case.
 
 ## Who owns the pseudonym, and what the service keeps
 

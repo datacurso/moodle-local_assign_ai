@@ -129,14 +129,15 @@ class history extends base {
         $this->add_column(
             (new column('log', new lang_string('log', 'local_assign_ai'), $this->get_entity_name()))
                 ->add_joins($this->get_joins())
-                ->add_fields("{$pending}.status, {$pending}.errormessage")
+                ->add_fields("{$pending}.status, {$pending}.errormessage, {$pending}.assignmentid, {$pending}.submissionid")
                 ->add_callback(static function ($value, \stdClass $row): string {
                     if ((string) ($row->status ?? '') === assign_submission::STATUS_FAILED) {
                         $output = html_writer::span(
                             get_string('logfailed', 'local_assign_ai'),
                             'badge bg-danger'
                         );
-                        $reason = format_text((string) ($row->errormessage ?? ''), FORMAT_PLAIN);
+                        $text = \local_assign_ai\local\request_limit::reason_text($row->errormessage ?? '', $row);
+                        $reason = format_text($text, FORMAT_PLAIN);
                         if ($reason !== '') {
                             $output .= html_writer::div($reason, 'text-danger small');
                         }

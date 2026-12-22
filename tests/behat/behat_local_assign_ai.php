@@ -34,6 +34,7 @@ class behat_local_assign_ai extends behat_base {
      *  - "review": the Review with AI page. Identifier: assign activity idnumber.
      *  - "history": the AI review history page. Identifier: assign activity idnumber.
      *  - "log": the single log view of the latest record. Identifier: "<idnumber> > <username>".
+     *  - "grader": the grading page of one student. Identifier: "<idnumber> > <username>".
      *
      * @param string $type Identifies the page type.
      * @param string $identifier Identifies the particular page.
@@ -53,6 +54,14 @@ class behat_local_assign_ai extends behat_base {
                 return new moodle_url('/local/assign_ai/history.php', [
                     'id' => $cmid,
                     'logid' => $this->get_latest_pending_id($cmid, $username),
+                ]);
+
+            case 'grader':
+                [$idnumber, $username] = array_map('trim', explode('>', $identifier));
+                return new moodle_url('/mod/assign/view.php', [
+                    'id' => $this->get_assign_cmid($idnumber),
+                    'action' => 'grader',
+                    'userid' => $this->get_user_id($username),
                 ]);
 
             default:
@@ -86,6 +95,106 @@ class behat_local_assign_ai extends behat_base {
     }
 
     /**
+     * Keep the AI provider inside the test site: no service address is reachable and the licence region is
+     * recorded as known, so the provider never asks the shop for it.
+     *
+     * @Given /^the AI services of local_assign_ai are unreachable$/
+     */
+    public function the_ai_services_are_unreachable(): void {
+        set_config('devservicesurl', 'http://127.0.0.1:1', 'aiprovider_datacurso');
+        set_config('devservicesurleu', 'http://127.0.0.1:1', 'aiprovider_datacurso');
+        set_config('licenseregion', '0', 'aiprovider_datacurso');
+        set_config('licenseregion_key', \aiprovider_datacurso\local\license_region::fingerprint(), 'aiprovider_datacurso');
+        set_config('licenseregion_checked', time(), 'aiprovider_datacurso');
+    }
+
+    /**
+     * Record on the pending review of a student that the AI could not read a file of the submission.
+     *
+     * The file is added to the submission of the student and the record is left pending, as after a
+     * review in which the service skipped that file.
+     *
+     * @When /^the AI review of "([^"]*)" in "([^"]*)" finishes without reading the file "([^"]*)"$/
+     * @Given /^the AI review of "([^"]*)" in "([^"]*)" did not read the file "([^"]*)"$/
+     *
+     * @param string $username Student username.
+     * @param string $idnumber Assign activity idnumber.
+     * @param string $filename File name, stored as given.
+     */
+    public function the_ai_review_did_not_read_the_file(string $username, string $idnumber, string $filename): void {
+        global $CFG, $DB;
+        require_once($CFG->dirroot . '/mod/assign/locallib.php');
+
+        $cmid = $this->get_assign_cmid($idnumber);
+        [$course, $cm] = get_course_and_cm_from_cmid($cmid, 'assign');
+        $context = context_module::instance($cmid);
+        $assign = new assign($context, $cm, $course);
+        $submission = $assign->get_user_submission($this->get_user_id($username), true);
+        $submission->status = ASSIGN_SUBMISSION_STATUS_SUBMITTED;
+        $DB->update_record('assign_submission', $submission);
+
+        $file = get_file_storage()->create_file_from_string([
+            'contextid' => $context->id,
+            'component' => 'assignsubmission_file',
+            'filearea' => 'submission_files',
+            'itemid' => $submission->id,
+            'filepath' => '/',
+            'filename' => 'attached.xlsx',
+        ], 'content');
+        // Set afterwards so that characters the upload would remove reach the page output.
+        $DB->set_field('files', 'filename', $filename, ['id' => $file->get_id()]);
+        $DB->set_field(
+            'assignsubmission_file',
+            'numfiles',
+            1,
+            ['submission' => $submission->id]
+        );
+
+        $files = \local_assign_ai\local\skipped_files::submission_files($cmid, (int) $submission->id);
+        $notice = \local_assign_ai\local\review_notice::stored_value($files, ['skipped_files' => ['attachment-1.xlsx']]);
+        $pendingid = $this->get_latest_pending_id($cmid, $username);
+        $DB->update_record('local_assign_ai_pending', (object) [
+            'id' => $pendingid,
+            'status' => 'pending',
+            'submissionid' => $submission->id,
+            'grade' => 70,
+            'message' => 'Feedback from the AI.',
+            'errormessage' => $notice,
+        ]);
+    }
+
+    /**
+     * Check the status stored for the latest AI review of a student.
+     *
+     * @Then /^the AI review of "([^"]*)" in "([^"]*)" should have status "([^"]*)"$/
+     *
+     * @param string $username Student username.
+     * @param string $idnumber Assign activity idnumber.
+     * @param string $status Expected status.
+     */
+    public function the_ai_review_should_have_status(string $username, string $idnumber, string $status): void {
+        global $DB;
+
+        $pendingid = $this->get_latest_pending_id($this->get_assign_cmid($idnumber), $username);
+        $stored = $DB->get_field('local_assign_ai_pending', 'status', ['id' => $pendingid], MUST_EXIST);
+        if ($stored !== $status) {
+            throw new Exception('The AI review has status "' . $stored . '" instead of "' . $status . '".');
+        }
+    }
+
+    /**
+     * Get the id of a user from the username.
+     *
+     * @param string $username Username.
+     * @return int
+     */
+    protected function get_user_id(string $username): int {
+        global $DB;
+
+        return (int) $DB->get_field('user', 'id', ['username' => $username], MUST_EXIST);
+    }
+
+    /**
      * Get the course module id of an assign activity from its idnumber.
      *
      * @param string $idnumber The activity idnumber.
@@ -116,7 +225,7 @@ class behat_local_assign_ai extends behat_base {
     protected function get_latest_pending_id(int $cmid, string $username): int {
         global $DB;
 
-        $userid = $DB->get_field('user', 'id', ['username' => $username], MUST_EXIST);
+        $userid = $this->get_user_id($username);
         $records = $DB->get_records('local_assign_ai_pending', [
             'assignmentid' => $cmid,
             'userid' => $userid,
