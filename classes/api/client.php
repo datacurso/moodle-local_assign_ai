@@ -17,6 +17,7 @@
 namespace local_assign_ai\api;
 
 use local_assign_ai\local\payload_anonymizer;
+use local_assign_ai\local\skipped_files;
 
 /**
  * Client API for local_assign_ai.
@@ -38,7 +39,8 @@ class client {
      * @param array $payload The request payload.
      * @param \context|null $context Context the request is made in, for example the assignment module.
      * @param int|null $relateduserid Moodle id of the student the request is made for.
-     * @return array The AI response (reply, grade, rubric, assessment_guide, needs_review, review_reason).
+     * @return array The AI response (reply, grade, rubric, assessment_guide, needs_review, review_reason,
+     *               skipped_files).
      */
     public static function send_to_ai($payload, ?\context $context = null, ?int $relateduserid = null) {
         $anonymized = payload_anonymizer::anonymize($payload);
@@ -55,6 +57,8 @@ class client {
         $rubric = payload_anonymizer::deanonymize_values($response['rubric'] ?? null, $replacements);
         $guide = payload_anonymizer::deanonymize_values($response['assessment_guide'] ?? null, $replacements);
 
+        $skipped = skipped_files::reported($response['skipped_files'] ?? null, $payload['submission_files'] ?? []);
+
         return [
             'reply' => payload_anonymizer::deanonymize_text((string)($response['reply'] ?? ''), $replacements),
             'grade' => $response['grade'] ?? null,
@@ -63,6 +67,8 @@ class client {
             // Set by the AI service when it could not assess the work (e.g. an unreadable file).
             'needs_review' => !empty($response['needs_review']),
             'review_reason' => isset($response['review_reason']) ? (string) $response['review_reason'] : null,
+            // Attachments the service could not read, limited to the names actually sent.
+            'skipped_files' => $skipped,
         ];
     }
 }

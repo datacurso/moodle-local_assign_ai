@@ -229,6 +229,7 @@ $string['rubricmustarray'] = 'Ответ рубрики должен быть м
 $string['rubricsuccess'] = 'Рубрика успешно вставлена';
 $string['save'] = 'Сохранить';
 $string['saveapprove'] = 'Сохранить и утвердить';
+$string['skippedfiles_notice'] = 'ИИ не смог прочитать эти файлы и не учёл их: {$a}. Проверьте их сами перед выставлением оценки.';
 $string['status'] = 'Статус';
 $string['statusapprove'] = 'Утверждено';
 $string['statuserror'] = 'Ошибка';

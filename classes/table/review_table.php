@@ -21,6 +21,7 @@ use html_writer;
 use local_assign_ai\assign_submission;
 use local_assign_ai\grading\feedback_applier;
 use local_assign_ai\local\request_limit;
+use local_assign_ai\local\skipped_files;
 use moodle_url;
 
 defined('MOODLE_INTERNAL') || die();
@@ -266,6 +267,23 @@ class review_table extends \table_sql {
      * @return string
      */
     public function col_aistatus($row): string {
+        $html = $this->render_ai_state($row);
+        $status = (string) ($row->aistatus ?? '');
+        // A failed row already shows its stored text as the hint.
+        $notice = skipped_files::text((string) ($row->errormessage ?? ''));
+        if ($notice !== null && $status !== assign_submission::STATUS_FAILED) {
+            $html .= html_writer::div(s($notice), 'alert alert-warning small mt-1 mb-0 js-skipped-notice');
+        }
+        return $html;
+    }
+
+    /**
+     * Render the badge and hint of the AI status.
+     *
+     * @param \stdClass $row Row data.
+     * @return string
+     */
+    private function render_ai_state($row): string {
         $status = (string) ($row->aistatus ?? '');
 
         if ($status === assign_submission::STATUS_INITIAL) {

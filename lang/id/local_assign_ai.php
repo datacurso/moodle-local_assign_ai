@@ -229,6 +229,7 @@ $string['rubricmustarray'] = 'Respons rubrik harus berupa array.';
 $string['rubricsuccess'] = 'Rubrik berhasil disuntikkan';
 $string['save'] = 'Simpan';
 $string['saveapprove'] = 'Simpan dan Setujui';
+$string['skippedfiles_notice'] = 'AI tidak dapat membaca berkas ini dan tidak memperhitungkannya: {$a}. Periksa sendiri sebelum menilai.';
 $string['status'] = 'Status';
 $string['statusapprove'] = 'Disetujui';
 $string['statuserror'] = 'Kesalahan';

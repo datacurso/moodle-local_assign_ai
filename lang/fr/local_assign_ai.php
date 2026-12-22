@@ -229,6 +229,7 @@ $string['rubricmustarray'] = 'La réponse de la grille doit être un tableau.';
 $string['rubricsuccess'] = 'Grille injectée avec succès';
 $string['save'] = 'Enregistrer';
 $string['saveapprove'] = 'Enregistrer et approuver';
+$string['skippedfiles_notice'] = 'L’IA n’a pas pu lire ces fichiers et ne les a pas pris en compte : {$a}. Vérifiez-les vous-même avant de noter.';
 $string['status'] = 'Statut';
 $string['statusapprove'] = 'Approuvé';
 $string['statuserror'] = 'Erreur';

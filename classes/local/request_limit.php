@@ -219,7 +219,8 @@ final class request_limit {
     /**
      * The text of the error of a pending row, in the language and time zone of the current user.
      *
-     * A row that waits for the limit stores {@see self::wait_reason()}; any other value (an error text, or a
+     * A row that waits for the limit stores {@see self::wait_reason()} and a row with attachments the AI could
+     * not read stores {@see skipped_files::stored_value()}; any other value (an error text, or a
      * waiting reason stored as text by an earlier version) is returned as it is.
      *
      * @param string|null $stored Value of the errormessage field.
@@ -230,7 +231,7 @@ final class request_limit {
         if (preg_match('/^' . preg_quote(self::WAIT_REASON_PREFIX, '/') . '(\d{1,12})$/', $stored, $matches)) {
             return get_string('limitwait_status', 'local_assign_ai', self::describe_retry_time((int) $matches[1]));
         }
-        return $stored;
+        return skipped_files::text($stored) ?? $stored;
     }
 
     /**

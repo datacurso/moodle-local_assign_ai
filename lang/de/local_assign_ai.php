@@ -229,6 +229,7 @@ $string['rubricmustarray'] = 'Die Rubrik-Antwort muss ein Array sein.';
 $string['rubricsuccess'] = 'Rubrik erfolgreich eingefügt';
 $string['save'] = 'Speichern';
 $string['saveapprove'] = 'Speichern und genehmigen';
+$string['skippedfiles_notice'] = 'Die KI konnte diese Dateien nicht lesen und hat sie nicht berücksichtigt: {$a}. Prüfen Sie sie selbst, bevor Sie bewerten.';
 $string['status'] = 'Status';
 $string['statusapprove'] = 'Genehmigt';
 $string['statuserror'] = 'Fehler';

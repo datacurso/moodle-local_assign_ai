@@ -229,6 +229,7 @@ $string['rubricmustarray'] = 'rubric_response must be an array';
 $string['rubricsuccess'] = 'Rubric successfully injected';
 $string['save'] = 'Save';
 $string['saveapprove'] = 'Save and Approve';
+$string['skippedfiles_notice'] = 'The AI could not read these files and did not consider them: {$a}. Review them yourself before grading.';
 $string['status'] = 'Status';
 $string['statusapprove'] = 'Approved';
 $string['statuserror'] = 'Error';

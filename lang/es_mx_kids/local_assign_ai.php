@@ -229,6 +229,7 @@ $string['rubricmustarray'] = 'La respuesta a la rúbrica debe ser una matriz.';
 $string['rubricsuccess'] = 'Rúbrica inyectada con éxito';
 $string['save'] = 'Guardar';
 $string['saveapprove'] = 'Guardar y Aprobar';
+$string['skippedfiles_notice'] = 'La IA no pudo leer estos archivos y no los tuvo en cuenta: {$a}. Revísalos antes de calificar.';
 $string['status'] = 'Estado';
 $string['statusapprove'] = 'Aprobado';
 $string['statuserror'] = 'Error';

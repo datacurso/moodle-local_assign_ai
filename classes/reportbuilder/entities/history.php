@@ -136,7 +136,8 @@ class history extends base {
                             get_string('logfailed', 'local_assign_ai'),
                             'badge bg-danger'
                         );
-                        $reason = format_text((string) ($row->errormessage ?? ''), FORMAT_PLAIN);
+                        $text = \local_assign_ai\local\request_limit::reason_text($row->errormessage ?? '');
+                        $reason = format_text($text, FORMAT_PLAIN);
                         if ($reason !== '') {
                             $output .= html_writer::div($reason, 'text-danger small');
                         }
