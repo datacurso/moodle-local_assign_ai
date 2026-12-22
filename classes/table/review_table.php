@@ -21,7 +21,7 @@ use html_writer;
 use local_assign_ai\assign_submission;
 use local_assign_ai\grading\feedback_applier;
 use local_assign_ai\local\request_limit;
-use local_assign_ai\local\skipped_files;
+use local_assign_ai\local\review_notice;
 use moodle_url;
 
 defined('MOODLE_INTERNAL') || die();
@@ -104,7 +104,7 @@ class review_table extends \table_sql {
             'p.userid'
         );
         $this->set_sql(
-            'p.id, p.courseid, p.assignmentid, p.userid, p.message, p.grade, p.status AS aistatus, p.errormessage, p.timemodified, '
+            'p.id, p.courseid, p.assignmentid, p.userid, p.message, p.grade, p.status AS aistatus, p.errormessage, p.submissionid, p.timemodified, '
             . 'u.firstname, u.lastname, u.firstnamephonetic, u.lastnamephonetic, u.middlename, u.alternatename'
             . $identitysql->selects,
             '{local_assign_ai_pending} p JOIN {user} u ON u.id = p.userid' . $identitysql->joins,
@@ -270,7 +270,7 @@ class review_table extends \table_sql {
         $html = $this->render_ai_state($row);
         $status = (string) ($row->aistatus ?? '');
         // A failed row already shows its stored text as the hint.
-        $notice = skipped_files::text((string) ($row->errormessage ?? ''));
+        $notice = review_notice::text((string) ($row->errormessage ?? ''), $row);
         $class = 'alert alert-warning small mt-1 mb-0 js-skipped-notice';
         if ($notice === null || $status === assign_submission::STATUS_FAILED) {
             // Kept hidden so the progress poller can show the notice without reloading the page.
@@ -299,7 +299,7 @@ class review_table extends \table_sql {
 
         if ($status === assign_submission::STATUS_QUEUED) {
             // A queued row with a text is waiting for the request limit window to end.
-            $waiting = trim(request_limit::reason_text($row->errormessage ?? ''));
+            $waiting = trim(request_limit::reason_text($row->errormessage ?? '', $row));
             if ($waiting !== '') {
                 return $this->render_state(
                     'badge bg-warning',
@@ -332,7 +332,7 @@ class review_table extends \table_sql {
         }
 
         if ($status === assign_submission::STATUS_FAILED) {
-            $errormessage = trim(request_limit::reason_text($row->errormessage ?? ''));
+            $errormessage = trim(request_limit::reason_text($row->errormessage ?? '', $row));
             return $this->render_state(
                 'badge bg-danger',
                 get_string('statuserror', 'local_assign_ai'),

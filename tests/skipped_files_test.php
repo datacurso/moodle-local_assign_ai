@@ -69,7 +69,9 @@ final class skipped_files_test extends \advanced_testcase {
             ->disableOriginalConstructor()
             ->onlyMethods(['request'])
             ->getMock();
-        $spy->method('request')->willReturn($response);
+        // A current service confirms the redaction; null stands for an older one that says nothing.
+        $response += ['redaction_applied' => true, 'redaction_count' => 0];
+        $spy->method('request')->willReturn(array_filter($response, fn($value) => $value !== null));
         $factory = $this->createStub(ai_client_factory::class);
         $factory->method('create')->willReturn($spy);
         \core\di::set(ai_client_factory::class, $factory);
@@ -170,11 +172,12 @@ final class skipped_files_test extends \advanced_testcase {
 
         $this->assertSame(assign_submission::STATUS_PENDING, $record->status);
         $this->assertStringNotContainsString('marks', $record->errormessage);
-        $this->assertSame($this->notice('marks sheet.xlsx'), request_limit::reason_text($record->errormessage));
+        $this->assertSame($this->notice('marks sheet.xlsx'), request_limit::reason_text($record->errormessage, $record));
         $this->assertSame('ok', $record->message);
 
         $table = new \local_assign_ai\table\review_table('skippedtest', $assign);
-        $html = $table->col_aistatus((object) ['aistatus' => $record->status, 'errormessage' => $record->errormessage]);
+        $html = $table->col_aistatus((object) ['aistatus' => $record->status, 'errormessage' => $record->errormessage,
+            'assignmentid' => $record->assignmentid, 'submissionid' => $record->submissionid]);
         $this->assertStringContainsString(s($this->notice('marks sheet.xlsx')), $html);
     }
 
@@ -188,7 +191,7 @@ final class skipped_files_test extends \advanced_testcase {
 
         $this->assertSame(assign_submission::STATUS_PENDING, $record->status);
         $this->assertSame(5, (int) $record->grade);
-        $this->assertSame($this->notice('marks sheet.xlsx'), request_limit::reason_text($record->errormessage));
+        $this->assertSame($this->notice('marks sheet.xlsx'), request_limit::reason_text($record->errormessage, $record));
         $this->assertFalse($assign->get_user_grade($student->id, false));
     }
 
@@ -220,7 +223,7 @@ final class skipped_files_test extends \advanced_testcase {
 
         $this->assertSame(assign_submission::STATUS_FAILED, $record->status);
         $expected = get_string('error_unreadable_file', 'local_assign_ai') . ' ' . $this->notice('marks sheet.xlsx');
-        $this->assertSame($expected, request_limit::reason_text($record->errormessage));
+        $this->assertSame($expected, request_limit::reason_text($record->errormessage, $record));
         $this->assertSame('unreadable', send_error_digest::classify_kind($record));
     }
 
@@ -272,7 +275,7 @@ final class skipped_files_test extends \advanced_testcase {
         $this->assertSame(assign_submission::STATUS_PENDING, $record->status);
         $this->assertSame(
             get_string('skippedfiles_generic', 'local_assign_ai'),
-            request_limit::reason_text($record->errormessage)
+            request_limit::reason_text($record->errormessage, $record)
         );
         $this->assertFalse($assign->get_user_grade($student->id, false));
     }
@@ -301,6 +304,113 @@ final class skipped_files_test extends \advanced_testcase {
         [, , $record] = $this->review_two_files(false);
         $DB->set_field('files', 'contenthash', sha1('other'), ['filename' => 'marks sheet.xlsx']);
 
-        $this->assertSame($this->notice('attachment-2'), request_limit::reason_text($record->errormessage));
+        $this->assertSame($this->notice('attachment-2'), request_limit::reason_text($record->errormessage, $record));
+    }
+
+    /**
+     * A service that does not confirm the redaction must not have its grade published.
+     */
+    public function test_old_service_holds_the_autograde_with_a_names_notice(): void {
+        $this->fake_ai_client(['reply' => 'ok', 'grade' => 5, 'redaction_applied' => null]);
+
+        [$assign, $student, $record] = $this->review_two_files(true);
+
+        $this->assertSame(assign_submission::STATUS_PENDING, $record->status);
+        $this->assertFalse($assign->get_user_grade($student->id, false));
+        $this->assertSame(
+            get_string('namesnothidden_notice', 'local_assign_ai'),
+            request_limit::reason_text($record->errormessage, $record)
+        );
+        $table = new \local_assign_ai\table\review_table('oldservice', $assign);
+        $html = $table->col_aistatus((object) ['aistatus' => $record->status, 'errormessage' => $record->errormessage,
+            'assignmentid' => $record->assignmentid, 'submissionid' => $record->submissionid]);
+        $this->assertStringContainsString(s(get_string('namesnothidden_notice', 'local_assign_ai')), $html);
+    }
+
+    /**
+     * The missing confirmation is logged once, without any personal data.
+     */
+    public function test_missing_redaction_confirmation_is_logged_without_personal_data(): void {
+        $this->resetAfterTest();
+        $this->fake_ai_client(['reply' => 'ok', 'redaction_applied' => false]);
+
+        $result = client::send_to_ai(['submission_assign' => 'text', 'redaction_terms' => ['Zoraida']]);
+
+        $this->assertTrue($result['names_not_hidden']);
+        $messages = $this->getDebuggingMessages();
+        $this->resetDebugging();
+        $this->assertCount(1, $messages);
+        $this->assertStringNotContainsString('Zoraida', $messages[0]->message);
+    }
+
+    /**
+     * Unread files and names that were not hidden are told as two notices.
+     */
+    public function test_unread_file_and_names_not_hidden_are_both_told(): void {
+        $this->fake_ai_client(['reply' => 'ok', 'grade' => 5, 'redaction_applied' => null,
+            'skipped_files' => ['attachment-2.xlsx']]);
+
+        [, , $record] = $this->review_two_files(false);
+
+        $this->assertSame(
+            $this->notice('marks sheet.xlsx') . ' ' . get_string('namesnothidden_notice', 'local_assign_ai'),
+            request_limit::reason_text($record->errormessage, $record)
+        );
+    }
+
+    /**
+     * Far more hidden matches than the length of the work explains holds the automatic grade.
+     *
+     * The work here counts as 3016 characters: 25 matches are accepted and 26 are not.
+     *
+     * @dataProvider redaction_count_provider
+     * @param int $count Matches reported by the service.
+     * @param bool $held Whether the grade is held.
+     */
+    public function test_high_redaction_count_holds_the_autograde(int $count, bool $held): void {
+        $this->fake_ai_client(['reply' => 'ok', 'grade' => 5, 'redaction_count' => $count]);
+
+        [$assign, $student, $record] = $this->review_two_files(true);
+
+        $this->assertSame($held ? assign_submission::STATUS_PENDING : assign_submission::STATUS_APPROVED, $record->status);
+        $this->assertSame(
+            $held ? get_string('overredacted_notice', 'local_assign_ai') : '',
+            request_limit::reason_text($record->errormessage, $record)
+        );
+        $this->assertSame($held, !$assign->get_user_grade($student->id, false));
+    }
+
+    /**
+     * Counts around the threshold.
+     *
+     * @return array
+     */
+    public static function redaction_count_provider(): array {
+        return ['at the allowance' => [25, false], 'above the allowance' => [26, true]];
+    }
+
+    /**
+     * The stored value names no activity: a copy of the record resolves its own files.
+     */
+    public function test_notice_is_resolved_from_the_record(): void {
+        $this->fake_ai_client(['reply' => 'ok', 'grade' => 5, 'skipped_files' => ['attachment-2.xlsx']]);
+        [, , $record] = $this->review_two_files(false);
+        $legacy = preg_replace('/^reviewnotice::f:/', 'skippedfiles:999999:888888::', $record->errormessage);
+        $copy = (object) ['assignmentid' => $record->assignmentid, 'submissionid' => 0];
+
+        $this->assertStringStartsWith('reviewnotice::f:2-', $record->errormessage);
+        $this->assertSame($this->notice('marks sheet.xlsx'), request_limit::reason_text($legacy, $record));
+        $this->assertSame($this->notice('attachment-2'), request_limit::reason_text($record->errormessage, $copy));
+    }
+
+    /**
+     * The service may change the extension of a converted file, and every skipped file is named.
+     */
+    public function test_skipped_files_are_matched_by_their_number(): void {
+        $this->fake_ai_client(['reply' => 'ok', 'grade' => 5, 'skipped_files' => ['attachment-2.pdf', 'attachment-1']]);
+
+        [, , $record] = $this->review_two_files(false);
+
+        $this->assertSame($this->notice('essay.txt, marks sheet.xlsx'), request_limit::reason_text($record->errormessage, $record));
     }
 }

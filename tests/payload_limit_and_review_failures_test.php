@@ -63,7 +63,8 @@ final class payload_limit_and_review_failures_test extends \advanced_testcase {
         $spy->method('request')->willReturnCallback(
             function (string $method, string $path, array $body = []) use ($responder): array {
                 $this->requests++;
-                return $responder($body);
+                // A current service confirms that it hid the student's names.
+                return $responder($body) + ['redaction_applied' => true];
             }
         );
         $factory = $this->createStub(\local_assign_ai\api\ai_client_factory::class);

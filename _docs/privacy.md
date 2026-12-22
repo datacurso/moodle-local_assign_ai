@@ -78,11 +78,18 @@ they are the object of grading; a text-only submission sends no files.
 The site does not rewrite the content of the submission, so:
 
 - Each file is sent as `attachment-<n>.<ext>`; the original file name never leaves the site.
-- When there is submission text or a file, the request carries `redaction_terms`: the full name and
-  the name fields of the student (first, last, middle, alternate and phonetic names). Username,
-  e-mail and ID number are not sent. The real name leaves the site only for this: the service hides
-  it in memory, replacing it by `[STUDENT_NAME]`, before the AI model reads the work, and does not
-  store or log it. The plugin does not log or store the terms either.
+- When there is submission text or a file, the request carries `redaction_terms`: the full name in both
+  orders, the name fields (first, last, middle, alternate and phonetic names) and each word and hyphen
+  part of them, particles such as "de" or "van" excepted (at most 50 terms). Username, e-mail and ID
+  number are not sent. The real name leaves the site only for this: the service hides these names, and
+  e-mail addresses written in the text, in memory before the AI model reads the work, and does not store
+  or log the terms. The plugin does not log or store them either.
+- **Not hidden:** names visible in images, scanned pages, audio and video, and usernames or ID numbers
+  written in the text.
+- The service confirms the redaction (`redaction_applied`) and says how many matches it hid
+  (`redaction_count`). Without that confirmation, or when the count is above 10 plus one per 200
+  characters of work (a file that is not plain text counts as 3000), no automatic grade is published
+  and the teacher is told why.
 - Redacted: the online text, text and code files, and PDF, Word, PowerPoint, ODT, ODP and RTF
   documents, which reach the model as page images with the names painted over.
 - **Not redacted:** images (re-encoded without metadata), scanned PDF pages, pictures inside

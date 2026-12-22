@@ -151,11 +151,12 @@ class behat_local_assign_ai extends behat_base {
         );
 
         $files = \local_assign_ai\local\skipped_files::submission_files($cmid, (int) $submission->id);
-        $notice = \local_assign_ai\local\skipped_files::stored_value($cmid, (int) $submission->id, $files, ['attachment-1.xlsx']);
+        $notice = \local_assign_ai\local\review_notice::stored_value($files, ['skipped_files' => ['attachment-1.xlsx']]);
         $pendingid = $this->get_latest_pending_id($cmid, $username);
         $DB->update_record('local_assign_ai_pending', (object) [
             'id' => $pendingid,
             'status' => 'pending',
+            'submissionid' => $submission->id,
             'grade' => 70,
             'message' => 'Feedback from the AI.',
             'errormessage' => $notice,

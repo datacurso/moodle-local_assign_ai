@@ -17,6 +17,7 @@
 namespace local_assign_ai\api;
 
 use local_assign_ai\local\payload_anonymizer;
+use local_assign_ai\local\redaction_check;
 use local_assign_ai\local\skipped_files;
 
 /**
@@ -40,7 +41,7 @@ class client {
      * @param \context|null $context Context the request is made in, for example the assignment module.
      * @param int|null $relateduserid Moodle id of the student the request is made for.
      * @return array The AI response (reply, grade, rubric, assessment_guide, needs_review, review_reason,
-     *               skipped_files, unread_attachments).
+     *               skipped_files, unread_attachments, names_not_hidden, over_redacted).
      */
     public static function send_to_ai($payload, ?\context $context = null, ?int $relateduserid = null) {
         $anonymized = payload_anonymizer::anonymize($payload);
@@ -62,6 +63,11 @@ class client {
         $skipped = skipped_files::reported($reported, $sent);
         $unread = skipped_files::only_unknown($reported, $sent);
 
+        $unhidden = redaction_check::names_not_hidden($payload, $response);
+        if ($unhidden) {
+            debugging('local_assign_ai: the AI service did not confirm that student names were hidden.');
+        }
+
         return [
             'reply' => payload_anonymizer::deanonymize_text((string)($response['reply'] ?? ''), $replacements),
             'grade' => $response['grade'] ?? null,
@@ -74,6 +80,8 @@ class client {
             'skipped_files' => $skipped,
             // The service skipped something, but no name it gave was sent.
             'unread_attachments' => $unread,
+            'names_not_hidden' => $unhidden,
+            'over_redacted' => redaction_check::over_redacted($payload, $response, $skipped),
         ];
     }
 }

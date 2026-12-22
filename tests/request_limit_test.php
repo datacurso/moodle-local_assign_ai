@@ -93,7 +93,7 @@ final class request_limit_test extends \advanced_testcase {
                     '1 January 2030, 10:00'
                 );
             }
-            return ['reply' => 'ok', 'grade' => 5];
+            return ['reply' => 'ok', 'grade' => 5, 'redaction_applied' => true];
         });
         $factory = $this->createStub(\local_assign_ai\api\ai_client_factory::class);
         $factory->method('create')->willReturn($spy);

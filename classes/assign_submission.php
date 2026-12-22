@@ -22,6 +22,7 @@ use local_assign_ai\grading\advanced_grading;
 use local_assign_ai\grading\feedback_applier;
 use local_assign_ai\local\activity_access;
 use local_assign_ai\local\redaction_terms;
+use local_assign_ai\local\review_notice;
 use local_assign_ai\local\request_limit;
 use local_assign_ai\local\skipped_files;
 use stdClass;
@@ -303,8 +304,8 @@ class assign_submission {
                 'status' => self::STATUS_APPROVED,
                 'errormessage' => null,
             ];
-            // A grade that ignores part of the work is never published on its own: the teacher decides.
-            $notice = $this->skipped_notice($response);
+            // A grade the teacher has something to check about is never published on its own.
+            $notice = $this->review_notice($response);
             if ($notice !== null) {
                 $record->status = self::STATUS_PENDING;
                 $record->errormessage = $notice;
@@ -336,7 +337,7 @@ class assign_submission {
                 return $resetat;
             }
             // If a record was already created, mark it failed; otherwise create a failed one.
-            $stored = $this->skipped_notice($response, $e);
+            $stored = $this->review_notice($response, $e);
             self::register_failure($e, $recordid, $recordid ? null : $recorddata, $stored);
         }
         return null;
@@ -474,7 +475,7 @@ class assign_submission {
                 'rubric_response' => $rubricresponse,
                 'assessment_guide_response' => $assessmentguideresponse,
                 'status' => self::STATUS_PENDING,
-                'errormessage' => $this->skipped_notice($response),
+                'errormessage' => $this->review_notice($response),
             ];
             self::update_pending_submission($existing->id, $data);
         } catch (\Throwable $e) {
@@ -483,7 +484,7 @@ class assign_submission {
             if ($resetat !== null) {
                 return $resetat;
             }
-            self::register_failure($e, $existing->id, null, $this->skipped_notice($response, $e));
+            self::register_failure($e, $existing->id, null, $this->review_notice($response, $e));
         }
         return null;
     }
@@ -991,7 +992,7 @@ class assign_submission {
         $a = (object) [
             'assignment' => $record->title,
             'student' => $student ? fullname($student) : $record->userid,
-            'error' => request_limit::reason_text($record->errormessage),
+            'error' => request_limit::reason_text($record->errormessage, $record),
         ];
 
         $message = new \core\message\message();
@@ -1106,7 +1107,7 @@ class assign_submission {
     }
 
     /**
-     * Value that records the files the AI service could not read, or null when it read them all.
+     * Value that records what the teacher has to check by hand, or null when there is nothing.
      *
      * With an error, only a work flagged for manual grading keeps the notice together with its reason.
      *
@@ -1114,7 +1115,7 @@ class assign_submission {
      * @param \Throwable|null $error Failure of the review, if any.
      * @return string|null
      */
-    private function skipped_notice(array $response, ?\Throwable $error = null): ?string {
+    private function review_notice(array $response, ?\Throwable $error = null): ?string {
         $errorcode = '';
         if ($error !== null) {
             if (empty($response['needs_review']) || !($error instanceof \moodle_exception)) {
@@ -1122,14 +1123,7 @@ class assign_submission {
             }
             $errorcode = $error->errorcode;
         }
-        return skipped_files::stored_value(
-            (int) $this->assign->get_course_module()->id,
-            (int) $this->submission->id,
-            $this->sentfiles,
-            $response['skipped_files'] ?? [],
-            $errorcode,
-            !empty($response['unread_attachments'])
-        );
+        return review_notice::stored_value($this->sentfiles, $response, $errorcode);
     }
 
     /**

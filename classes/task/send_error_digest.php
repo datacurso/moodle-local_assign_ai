@@ -72,7 +72,7 @@ class send_error_digest extends \core\task\scheduled_task {
      */
     public static function classify_kind(\stdClass $record): string {
         $stored = (string) ($record->errormessage ?? '');
-        $message = trim(\local_assign_ai\local\skipped_files::english_error($stored));
+        $message = trim(\local_assign_ai\local\review_notice::english_error($stored));
 
         if ($message !== '') {
             $stringman = get_string_manager();

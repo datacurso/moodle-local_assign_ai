@@ -220,18 +220,19 @@ final class request_limit {
      * The text of the error of a pending row, in the language and time zone of the current user.
      *
      * A row that waits for the limit stores {@see self::wait_reason()} and a row with attachments the AI could
-     * not read stores {@see skipped_files::stored_value()}; any other value (an error text, or a
+     * not read stores {@see review_notice::stored_value()}; any other value (an error text, or a
      * waiting reason stored as text by an earlier version) is returned as it is.
      *
      * @param string|null $stored Value of the errormessage field.
+     * @param \stdClass|null $record Row of the value, to name the files of its submission.
      * @return string
      */
-    public static function reason_text(?string $stored): string {
+    public static function reason_text(?string $stored, ?\stdClass $record = null): string {
         $stored = (string) $stored;
         if (preg_match('/^' . preg_quote(self::WAIT_REASON_PREFIX, '/') . '(\d{1,12})$/', $stored, $matches)) {
             return get_string('limitwait_status', 'local_assign_ai', self::describe_retry_time((int) $matches[1]));
         }
-        return skipped_files::text($stored) ?? $stored;
+        return review_notice::text($stored, $record) ?? $stored;
     }
 
     /**

@@ -19,7 +19,7 @@ namespace local_assign_ai\external;
 defined('MOODLE_INTERNAL') || die();
 
 use local_assign_ai\local\provider_dependency;
-use local_assign_ai\local\skipped_files;
+use local_assign_ai\local\review_notice;
 use core_external\external_api;
 use core_external\external_function_parameters;
 use core_external\external_single_structure;
@@ -120,7 +120,7 @@ class get_details extends external_api {
             'grade' => $record->grade,
             'rubric_response' => $record->rubric_response,
             'assessment_guide_response' => $record->assessment_guide_response,
-            'notice' => (string) skipped_files::text((string) $record->errormessage),
+            'notice' => (string) review_notice::text((string) $record->errormessage, $record),
         ];
     }
 
