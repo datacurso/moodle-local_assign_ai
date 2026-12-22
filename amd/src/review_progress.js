@@ -256,6 +256,20 @@ function collectPendingIds() {
 }
 
 /**
+ * Show or hide the notice about files the AI could not read.
+ * @param {HTMLElement} row
+ * @param {string} notice
+ */
+function updateNotice(row, notice) {
+    const container = row.querySelector('.js-skipped-notice');
+    if (!container) {
+        return;
+    }
+    container.textContent = notice;
+    container.classList.toggle('d-none', !notice);
+}
+
+/**
  * Apply returned progress values to DOM.
  * @param {Array} entries
  */
@@ -321,6 +335,7 @@ function applyProgress(entries) {
         }
         row.setAttribute('data-progress', String(adjusted));
         updateRow(row, adjusted, entry.status, entry.grade, entry.errormessage);
+        updateNotice(row, entry.notice || '');
 
         // Surface a one-time error toast to the teacher when a review fails (e.g. rate limit exceeded).
         if (entry.status === 'failed' && !notifiedFailures.has(entry.id)) {
