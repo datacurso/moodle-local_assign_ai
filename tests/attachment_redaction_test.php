@@ -168,6 +168,74 @@ final class attachment_redaction_test extends \advanced_testcase {
     }
 
     /**
+     * Each word and hyphen part of a compound name is a term of its own, particles excepted.
+     */
+    public function test_compound_names_are_split_into_words_and_hyphen_parts(): void {
+        $this->resetAfterTest();
+        $student = $this->getDataGenerator()->create_user([
+            'firstname' => 'María José',
+            'lastname' => 'de la García-López',
+            'middlename' => 'Ana del Carmen',
+            'alternatename' => '',
+            'firstnamephonetic' => '',
+            'lastnamephonetic' => 'van Berg',
+        ]);
+
+        $terms = redaction_terms::for_user($student);
+
+        foreach (['María', 'José', 'García-López', 'García', 'López', 'Ana', 'Carmen', 'Berg'] as $expected) {
+            $this->assertContains($expected, $terms);
+        }
+        $this->assertContains('María José de la García-López', $terms);
+        $this->assertContains('de la García-López María José', $terms);
+        foreach (['de', 'la', 'del', 'van'] as $particle) {
+            $this->assertNotContains($particle, $terms);
+        }
+        $this->assertSame(count($terms), count(array_unique(array_map('core_text::strtolower', $terms))));
+    }
+
+    /**
+     * The service reads at most 50 terms of 200 characters: the full forms are kept first.
+     */
+    public function test_terms_respect_the_limits_of_the_service(): void {
+        $this->resetAfterTest();
+        $words = [];
+        for ($number = 1; $number <= 60; $number++) {
+            $words[] = 'Name' . $number;
+        }
+        $student = $this->getDataGenerator()->create_user([
+            'firstname' => implode(' ', array_slice($words, 0, 14)),
+            'lastname' => implode(' ', array_slice($words, 14, 14)),
+            'middlename' => implode(' ', array_slice($words, 28, 14)),
+            'alternatename' => implode(' ', array_slice($words, 42)),
+        ]);
+        $long = $this->getDataGenerator()->create_user(['firstname' => str_repeat('a', 100), 'lastname' => str_repeat('b', 100)]);
+
+        $terms = redaction_terms::for_user($student);
+
+        $this->assertCount(50, $terms);
+        $this->assertContains(fullname($student), $terms);
+        foreach (redaction_terms::for_user($long) as $term) {
+            $this->assertLessThanOrEqual(200, \core_text::strlen($term));
+        }
+    }
+
+    /**
+     * A one character name is not sent alone, but it is part of the full name forms, spaced or not.
+     */
+    public function test_one_character_names_travel_inside_the_full_name(): void {
+        $this->resetAfterTest();
+        $student = $this->getDataGenerator()->create_user(['firstname' => '小明', 'lastname' => '王']);
+
+        $terms = redaction_terms::for_user($student);
+
+        $this->assertNotContains('王', $terms);
+        foreach (['王小明', '小明王', '王 小明', '小明 王', '小明'] as $expected) {
+            $this->assertContains($expected, $terms);
+        }
+    }
+
+    /**
      * A review of a file submission sends the neutral file name and the terms, and stores neither.
      */
     public function test_review_sends_neutral_names_and_terms(): void {
