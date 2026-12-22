@@ -11,6 +11,7 @@
 
 ### Fixed
 
+- The state of a finished review and the "Approve all" notice say to use Grade when the assignment has its feedback comments disabled, where there is no details button to open
 - The `[STUDENT_NAME]`, `[COURSE]` and `[ASSIGNMENT]` placeholders are restored in the rubric and marking guide comments too, not only in the feedback message (`attachment_redaction_test::test_placeholder_is_restored_in_advanced_grading_comments`)
 
 
