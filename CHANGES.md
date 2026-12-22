@@ -1,3 +1,25 @@
+## [Unreleased]
+
+
+## [1.2.6] - 2026-12-18
+
+Request limit v2, privacy fixes and clearer messages when the AI usage limit is reached. The AI provider now words the refusals in plain language and tells the moment to try again as "today at 9:03 PM", "tomorrow at 8:00 AM" or "on Monday 21 December at 8:00 AM", in the time zone and language of the user, without the year.
+
+### Fixed
+
+- The notice to teachers about a generation put on hold by the request limit, and the reason shown on the waiting row, tell the moment as the AI Provider words it ("today at", "tomorrow at" or the weekday and date), without the year; with a provider without that helper they keep the full date (`request_limit_test::test_wait_notice_tells_the_time_in_the_short_format_of_the_provider`)
+- The wait notice and the reason shown on a row that waits for the request limit use the language and the time zone of the person who reads them, not those of the background process. The notice is built for each recipient; the row now stores the moment (`limitwait:<unix time>`) and the review page, the log and the progress service write the text when they show it. Rows already stored as text are shown as they are (`request_limit_test::test_wait_notice_uses_the_language_and_time_zone_of_the_teacher`, `request_limit_test::test_stored_wait_reason_is_rendered_for_the_viewer`, `request_limit_test::test_reason_text_keeps_rows_stored_as_text`, `get_progress_test::test_waiting_reason_is_written_for_the_caller`)
+- A license over its site limit (`request_site_limit_reached`) and a refused signature (`request_signature_invalid`) are terminal failures: the automatic retry task no longer spends its retries on them (`payload_limit_and_review_failures_test::test_provider_refusals_that_waiting_does_not_fix_are_not_retried`)
+- A request refused because the request counter of the Datacurso services could not decide (`request_limit_unavailable`) is put back for five minutes like a request in progress, without telling the teachers, instead of failing and being retried with growing waits. A license over its site limit and a refused signature do not pass with time, so they keep failing like any other error with the provider message (`request_limit_test::test_request_counter_unavailable_is_a_refusal_with_a_short_wait`)
+- The request limit is charged to the teacher who asks for the review, or to the configured grader for the automatic grading, instead of the cron administrator, so the whole site no longer shares one quota. The payload keeps the pseudonym of the user (LAA-PRIV-004): the real id never leaves the site, the call is made as the charged user (`request_limit::run_as()`) (`request_limit_test::test_autograde_is_charged_to_the_grader_not_the_cron_user`, `request_limit_test::test_review_is_charged_to_the_teacher_who_asked`)
+- A request refused by the request limit is not a failure any more. "Review all" stops at the first refusal and leaves the rest of the rows queued with the text "waiting for limit" (they are no longer marked as failed); the automatic grading, the single review and the deferred queue wait for the moment the window ends instead of spending the three automatic retries in 15 minutes, and the deferred queue no longer marks a refused submission as processed. The grader gets one notification per assignment and window (`request_limit_test::test_review_all_stops_at_the_first_refusal_and_leaves_the_rest_waiting`, `request_limit_test::test_refused_autograde_waits_and_puts_the_task_back_at_the_reset`, `request_limit_test::test_refused_review_waits_and_is_not_retried_inside_the_window`, `request_limit_test::test_deferred_queue_does_not_mark_a_refused_item_processed`)
+- The time to retry that the service gives is trusted only between 30 seconds and one day ahead, so a damaged value cannot postpone a review for years. With no reviewer and no configured grader the request is charged to the student and the transfer event has no actor (`request_limit_test`)
+- Queueing a review again clears the previous error of the row.
+
+### Documentation
+
+- README: the request limit of the AI provider applies by default to this plugin (100 requests per user per hour); the administrator can change it or turn it off in the AI provider settings.
+
 ## [1.2.5] - 2026-12-15
 
 **Compatibility note:** This version is compatible only with **Moodle 4.5**.

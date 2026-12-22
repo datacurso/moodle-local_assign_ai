@@ -107,7 +107,7 @@ class get_progress extends external_api {
                 'id' => (int)$r->id,
                 'status' => (string)$r->status,
                 'grade' => $r->grade !== null ? (int)$r->grade : null,
-                'errormessage' => (string)($r->errormessage ?? ''),
+                'errormessage' => \local_assign_ai\local\request_limit::reason_text($r->errormessage ?? ''),
             ];
         }
         return $out;
