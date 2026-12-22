@@ -21,6 +21,7 @@ use local_assign_ai\config\assignment_config;
 use local_assign_ai\grading\advanced_grading;
 use local_assign_ai\grading\feedback_applier;
 use local_assign_ai\local\activity_access;
+use local_assign_ai\local\redaction_terms;
 use local_assign_ai\local\request_limit;
 use stdClass;
 
@@ -1151,6 +1152,8 @@ class assign_submission {
             'student_name' => fullname($this->user),
             'submission_assign' => self::get_submission_text($this->submission),
             'submission_files' => $this->get_submission_files(),
+            // Names the service must hide inside the files; dropped at the boundary when there are none.
+            'redaction_terms' => redaction_terms::for_user($this->user),
             'maximum_grade' => $maxgrade,
             'prompt' => $config->prompt,
             'lang' => $config->lang,

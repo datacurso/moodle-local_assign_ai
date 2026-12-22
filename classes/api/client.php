@@ -52,12 +52,14 @@ class client {
         }
 
         $response = $client->request('POST', self::ENDPOINT, $payload);
+        $rubric = payload_anonymizer::deanonymize_values($response['rubric'] ?? null, $replacements);
+        $guide = payload_anonymizer::deanonymize_values($response['assessment_guide'] ?? null, $replacements);
 
         return [
             'reply' => payload_anonymizer::deanonymize_text((string)($response['reply'] ?? ''), $replacements),
             'grade' => $response['grade'] ?? null,
-            'rubric' => $response['rubric'] ?? null,
-            'assessment_guide' => $response['assessment_guide'] ?? null,
+            'rubric' => $rubric,
+            'assessment_guide' => $guide,
             // Set by the AI service when it could not assess the work (e.g. an unreadable file).
             'needs_review' => !empty($response['needs_review']),
             'review_reason' => isset($response['review_reason']) ? (string) $response['review_reason'] : null,

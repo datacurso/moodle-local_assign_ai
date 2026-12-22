@@ -15,7 +15,7 @@ This system does not replace teacher judgment — it acts as an assistant, suppo
 
 **IMPORTANT**: This plugin will not function unless the "DataCurso AI Provider" plugin is installed and licensed.
 
-**Privacy**: what is sent to the AI service, how it is minimised and pseudonymised, is documented in [_docs/privacy.md](./_docs/privacy.md).
+**Privacy**: what is sent to the AI service, how it is minimised and pseudonymised, is documented in [_docs/privacy.md](./_docs/privacy.md). Attached files are sent under neutral names, with the student's names so that the service can redact them; the names are not kept. Scanned PDFs and images cannot be redacted.
 ## Installation via uploaded ZIP file
 
 1. Log in to your Moodle site as an administrator and go to Site `Administration > Plugins > Install Plugins`.

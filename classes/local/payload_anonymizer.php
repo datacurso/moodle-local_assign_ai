@@ -28,12 +28,13 @@ namespace local_assign_ai\local;
  * Outbound boundary of the plugin towards the AI provider.
  *
  * Every payload handed to the AI provider goes through {@see anonymize()}. The plugin owns
- * everything that is specific to its endpoint: the field allowlist ({@see ALLOWED_FIELDS}) and
- * the student-name placeholder, together with its restore in the AI reply. The only shared
- * piece is the userid pseudonym, obtained from the {@see userid_pseudonymiser} port resolved
- * through the DI container: production binds {@see provider_pseudonymiser}, which delegates to
- * the AI provider's shared helper so the whole Datacurso suite derives the same per-user token
- * with one formula. See _docs/privacy.md for the justification of each field.
+ * everything that is specific to its endpoint: the field allowlist ({@see ALLOWED_FIELDS}),
+ * the neutral attachment names ({@see attachment_names}) and the student-name placeholder,
+ * together with its restore in the AI reply. The only shared piece is the userid pseudonym,
+ * obtained from the {@see userid_pseudonymiser} port resolved through the DI container:
+ * production binds {@see provider_pseudonymiser}, which delegates to the AI provider's shared
+ * helper so the whole Datacurso suite derives the same per-user token with one formula.
+ * See _docs/privacy.md for the justification of each field.
  */
 class payload_anonymizer {
     /**
@@ -52,6 +53,9 @@ class payload_anonymizer {
      * assignment name are replaced by neutral values (see {@see NEUTRAL_VALUES}), because the service
      * schema still requires those three keys.
      *
+     * The attachments are sent under neutral names. Only when there are attachments, the student's
+     * names travel too ({@see redaction_terms}), so the service can redact them inside the files.
+     *
      * @var string[]
      */
     public const ALLOWED_FIELDS = [
@@ -66,6 +70,7 @@ class payload_anonymizer {
         'student_name',
         'submission_assign',
         'submission_files',
+        'redaction_terms',
         'maximum_grade',
         'prompt',
         'lang',
@@ -93,8 +98,9 @@ class payload_anonymizer {
      *
      * Drops every key outside {@see ALLOWED_FIELDS}, replaces a numeric userid with the
      * site-scoped pseudonym of the bound {@see userid_pseudonymiser}, swaps the student
-     * name for its placeholder (also inside the submission text) and replaces the course and
-     * assignment identity by neutral values.
+     * name for its placeholder (also inside the submission text), replaces the course and
+     * assignment identity by neutral values, renames the attachments and drops the redaction terms
+     * when nothing is attached.
      *
      * @param array $payload Original payload.
      * @return array{payload: array, replacements: array<string, string>}
@@ -107,6 +113,7 @@ class payload_anonymizer {
         }
 
         $replacements = self::neutralise_course_and_assignment($payload);
+        $payload = self::protect_attachments($payload);
         if (isset($payload['student_name']) && is_string($payload['student_name']) && $payload['student_name'] !== '') {
             $replacements[self::STUDENT_NAME_PLACEHOLDER] = $payload['student_name'];
             $payload['student_name'] = self::STUDENT_NAME_PLACEHOLDER;
@@ -117,6 +124,21 @@ class payload_anonymizer {
             'payload' => $payload,
             'replacements' => $replacements,
         ];
+    }
+
+    /**
+     * Give the attachments neutral names and keep the redaction terms only when something is attached.
+     *
+     * @param array $payload Payload being anonymized.
+     * @return array
+     */
+    private static function protect_attachments(array $payload): array {
+        if (!empty($payload['submission_files'])) {
+            $payload['submission_files'] = attachment_names::neutralise($payload['submission_files']);
+        } else if (array_key_exists('redaction_terms', $payload)) {
+            $payload['redaction_terms'] = [];
+        }
+        return $payload;
     }
 
     /**
@@ -179,5 +201,28 @@ class payload_anonymizer {
         }
 
         return str_replace(array_keys($replacements), array_values($replacements), $text);
+    }
+
+    /**
+     * Restore anonymized placeholders in every text of an AI reply block (rubric or marking guide).
+     *
+     * Keys and non-text values are returned unchanged.
+     *
+     * @param mixed $value Block of the reply.
+     * @param array $replacements Placeholder to original value map.
+     * @return mixed
+     */
+    public static function deanonymize_values(mixed $value, array $replacements): mixed {
+        if (is_string($value)) {
+            return self::deanonymize_text($value, $replacements);
+        }
+        if (!is_array($value)) {
+            return $value;
+        }
+        $restored = [];
+        foreach ($value as $key => $item) {
+            $restored[$key] = self::deanonymize_values($item, $replacements);
+        }
+        return $restored;
     }
 }

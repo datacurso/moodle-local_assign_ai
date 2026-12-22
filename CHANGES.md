@@ -1,5 +1,15 @@
 ## [Unreleased]
 
+### Changed
+
+- The attachments are sent to the AI service under neutral file names (`attachment-<n>.<ext>`), so a file name no longer carries the name of the student (`attachment_redaction_test::test_attachment_names_are_replaced_by_neutral_names`)
+- When files are attached, the request carries `redaction_terms` with the names of the student, only so that the service can remove them from the files; a service that does not know the field ignores it. The plugin does not log or store them. Scanned documents and images cannot be redacted (`attachment_redaction_test::test_terms_are_the_names_of_the_student_only`, `attachment_redaction_test::test_review_sends_neutral_names_and_terms`)
+- The Privacy API declaration, in every language pack, states that the names are sent for redaction only and not kept
+
+### Fixed
+
+- The `[STUDENT_NAME]`, `[COURSE]` and `[ASSIGNMENT]` placeholders are restored in the rubric and marking guide comments too, not only in the feedback message (`attachment_redaction_test::test_placeholder_is_restored_in_advanced_grading_comments`)
+
 
 ## [1.2.6] - 2026-12-18
 

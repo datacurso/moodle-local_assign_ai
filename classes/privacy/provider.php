@@ -109,6 +109,7 @@ class provider implements
                 'student_name' => 'privacy:metadata:datacurso_ai:student_name',
                 'submission_assign' => 'privacy:metadata:datacurso_ai:submission_assign',
                 'submission_files' => 'privacy:metadata:datacurso_ai:submission_files',
+                'redaction_terms' => 'privacy:metadata:datacurso_ai:redaction_terms',
                 'maximum_grade' => 'privacy:metadata:datacurso_ai:maximum_grade',
                 'prompt' => 'privacy:metadata:datacurso_ai:prompt',
                 'lang' => 'privacy:metadata:datacurso_ai:lang',
