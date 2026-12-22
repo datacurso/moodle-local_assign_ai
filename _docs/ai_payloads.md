@@ -39,8 +39,9 @@ the placeholder are plugin-owned; the token comes from the provider's shared hel
 show the payload as it is actually sent. See [privacy.md](./privacy.md) for the justification of
 each field.
 
-When the student attached files, each entry of `submission_files` carries a neutral name and
-`redaction_terms` lists the names the service must redact inside the files:
+Each entry of `submission_files` carries a neutral name. When there is submission text or a file,
+`redaction_terms` lists the names the service must hide. The response may carry `skipped_files`, the
+neutral names of the attachments the service did not send to the model:
 
 ```json
 {

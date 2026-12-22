@@ -3,7 +3,8 @@
 ### Changed
 
 - The attachments are sent to the AI service under neutral file names (`attachment-<n>.<ext>`), so a file name no longer carries the name of the student (`attachment_redaction_test::test_attachment_names_are_replaced_by_neutral_names`)
-- When files are attached, the request carries `redaction_terms` with the names of the student, only so that the service can remove them from the files; a service that does not know the field ignores it. The plugin does not log or store them. Scanned documents and images cannot be redacted (`attachment_redaction_test::test_terms_are_the_names_of_the_student_only`, `attachment_redaction_test::test_review_sends_neutral_names_and_terms`)
+- When the request carries submission text or files, it includes `redaction_terms` with the names of the student, only so that the service can hide them; a service that does not know the field ignores it. The plugin does not log or store them. Images, scanned pages, pictures inside documents, audio and video are not redacted; spreadsheets, archives and unreadable files are not sent to the AI model (`attachment_redaction_test::test_terms_are_the_names_of_the_student_only`, `attachment_redaction_test::test_review_sends_neutral_names_and_terms`, `attachment_redaction_test::test_redaction_terms_are_sent_with_online_text_only`)
+- The review page, the log and the history name the attachments the AI could not read. With automatic grading such a result is left pending for the teacher and no grade is published. Only file positions and content hashes are stored (`skipped_files_test`)
 - The Privacy API declaration, in every language pack, states that the names are sent for redaction only and not kept
 
 ### Fixed
@@ -28,7 +29,7 @@ Request limit v2, privacy fixes and clearer messages when the AI usage limit is 
 
 ### Documentation
 
-- README: the request limit of the AI provider applies by default to this plugin (100 requests per user per hour); the administrator can change it or turn it off in the AI provider settings.
+- README: the request limit of the AI provider applies by default to this plugin (100 requests per user per hour); the administrator can lower it, and the AI service enforces the default as a maximum.
 
 ## [1.2.5] - 2026-12-15
 
