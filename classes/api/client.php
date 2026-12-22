@@ -40,7 +40,7 @@ class client {
      * @param \context|null $context Context the request is made in, for example the assignment module.
      * @param int|null $relateduserid Moodle id of the student the request is made for.
      * @return array The AI response (reply, grade, rubric, assessment_guide, needs_review, review_reason,
-     *               skipped_files).
+     *               skipped_files, unread_attachments).
      */
     public static function send_to_ai($payload, ?\context $context = null, ?int $relateduserid = null) {
         $anonymized = payload_anonymizer::anonymize($payload);
@@ -57,7 +57,10 @@ class client {
         $rubric = payload_anonymizer::deanonymize_values($response['rubric'] ?? null, $replacements);
         $guide = payload_anonymizer::deanonymize_values($response['assessment_guide'] ?? null, $replacements);
 
-        $skipped = skipped_files::reported($response['skipped_files'] ?? null, $payload['submission_files'] ?? []);
+        $reported = $response['skipped_files'] ?? null;
+        $sent = $payload['submission_files'] ?? [];
+        $skipped = skipped_files::reported($reported, $sent);
+        $unread = skipped_files::only_unknown($reported, $sent);
 
         return [
             'reply' => payload_anonymizer::deanonymize_text((string)($response['reply'] ?? ''), $replacements),
@@ -69,6 +72,8 @@ class client {
             'review_reason' => isset($response['review_reason']) ? (string) $response['review_reason'] : null,
             // Attachments the service could not read, limited to the names actually sent.
             'skipped_files' => $skipped,
+            // The service skipped something, but no name it gave was sent.
+            'unread_attachments' => $unread,
         ];
     }
 }

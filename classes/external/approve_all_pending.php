@@ -21,6 +21,7 @@ defined('MOODLE_INTERNAL') || die();
 require_once($CFG->dirroot . '/mod/assign/locallib.php');
 
 use local_assign_ai\local\provider_dependency;
+use local_assign_ai\local\skipped_files;
 use core_external\external_api;
 use core_external\external_function_parameters;
 use core_external\external_value;
@@ -88,7 +89,13 @@ class approve_all_pending extends external_api {
         );
 
         $approved = 0;
+        $skipped = 0;
         foreach ($pendings as $record) {
+            // The AI did not read every file of this work: it is approved one by one, after reading them.
+            if (skipped_files::is_notice($record->errormessage)) {
+                $skipped++;
+                continue;
+            }
             try {
                 $record->status = 'approve';
                 $record->timemodified = time();
@@ -104,9 +111,18 @@ class approve_all_pending extends external_api {
             }
         }
 
+        $message = '';
+        if ($skipped > 0) {
+            $message = get_string('approveall_skipped', 'local_assign_ai', $skipped);
+            // Shown on the page the button reloads.
+            \core\notification::warning($message);
+        }
+
         return [
             'status' => 'ok',
             'approved' => $approved,
+            'skipped' => $skipped,
+            'message' => $message,
         ];
     }
 
@@ -119,6 +135,8 @@ class approve_all_pending extends external_api {
         return new external_single_structure([
             'status' => new external_value(PARAM_TEXT, 'Operation status'),
             'approved' => new external_value(PARAM_INT, 'Number of approved records'),
+            'skipped' => new external_value(PARAM_INT, 'Records left pending because the AI did not read every file'),
+            'message' => new external_value(PARAM_TEXT, 'Why records were left pending, empty when none was'),
         ]);
     }
 }

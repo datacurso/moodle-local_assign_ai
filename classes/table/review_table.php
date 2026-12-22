@@ -271,10 +271,13 @@ class review_table extends \table_sql {
         $status = (string) ($row->aistatus ?? '');
         // A failed row already shows its stored text as the hint.
         $notice = skipped_files::text((string) ($row->errormessage ?? ''));
-        if ($notice !== null && $status !== assign_submission::STATUS_FAILED) {
-            $html .= html_writer::div(s($notice), 'alert alert-warning small mt-1 mb-0 js-skipped-notice');
+        $class = 'alert alert-warning small mt-1 mb-0 js-skipped-notice';
+        if ($notice === null || $status === assign_submission::STATUS_FAILED) {
+            // Kept hidden so the progress poller can show the notice without reloading the page.
+            $notice = '';
+            $class .= ' d-none';
         }
-        return $html;
+        return $html . html_writer::div(s($notice), $class);
     }
 
     /**

@@ -34,7 +34,7 @@ class skipped_files {
     private const HASH_LENGTH = 12;
 
     /** @var string Shape of a stored value: course module, submission, error code and files. */
-    private const PATTERN = '/^skippedfiles:(\d+):(\d+):([a-z_]*):(\d+-[0-9a-f]+(?:,\d+-[0-9a-f]+)*)$/';
+    private const PATTERN = '/^skippedfiles:(\d+):(\d+):([a-z_]*):((?:\d+-[0-9a-f]+(?:,\d+-[0-9a-f]+)*)?)$/';
 
     /**
      * Files of a submission, in the order in which they are sent to the AI service.
@@ -76,6 +76,27 @@ class skipped_files {
     }
 
     /**
+     * Whether the service reported skipped files but none of the reported names was actually sent.
+     *
+     * @param mixed $reported Value of skipped_files in the response.
+     * @param array $sent File entries of the request.
+     * @return bool
+     */
+    public static function only_unknown(mixed $reported, array $sent): bool {
+        return !empty($reported) && !self::reported($reported, $sent);
+    }
+
+    /**
+     * Whether a stored value says that the AI did not read every file.
+     *
+     * @param string|null $stored Value of the errormessage field.
+     * @return bool
+     */
+    public static function is_notice(?string $stored): bool {
+        return (bool) preg_match(self::PATTERN, (string) $stored);
+    }
+
+    /**
      * Value to keep in the pending row, or null when no file was skipped.
      *
      * @param int $cmid Assignment course module id.
@@ -83,6 +104,7 @@ class skipped_files {
      * @param \stored_file[] $files Files sent, in the order sent.
      * @param string[] $skipped Neutral names of the skipped files.
      * @param string $errorcode Error of the plugin that goes with the notice, if the review failed.
+     * @param bool $unread Whether something was not read although it cannot be named.
      * @return string|null
      */
     public static function stored_value(
@@ -90,7 +112,8 @@ class skipped_files {
         int $submissionid,
         array $files,
         array $skipped,
-        string $errorcode = ''
+        string $errorcode = '',
+        bool $unread = false
     ): ?string {
         $references = [];
         foreach ($skipped as $name) {
@@ -102,7 +125,7 @@ class skipped_files {
                 $references[] = $matches[1] . '-' . substr($file->get_contenthash(), 0, self::HASH_LENGTH);
             }
         }
-        if (!$references) {
+        if (!$references && !$skipped && !$unread) {
             return null;
         }
         return self::PREFIX . implode(':', [$cmid, $submissionid, $errorcode, implode(',', $references)]);
@@ -119,16 +142,31 @@ class skipped_files {
             return null;
         }
         [, $cmid, $submissionid, $errorcode, $references] = $matches;
-        $files = self::submission_files((int) $cmid, (int) $submissionid);
-        $names = [];
-        foreach (explode(',', $references) as $reference) {
-            $names[] = self::file_name($files, $reference);
-        }
-        $notice = get_string('skippedfiles_notice', 'local_assign_ai', implode(', ', $names));
+        $notice = self::notice((int) $cmid, (int) $submissionid, $references);
         if ($errorcode === '') {
             return $notice;
         }
         return get_string($errorcode, 'local_assign_ai') . ' ' . $notice;
+    }
+
+    /**
+     * Notice naming the referenced files, or a generic one when there is no reference.
+     *
+     * @param int $cmid Assignment course module id.
+     * @param int $submissionid Submission id.
+     * @param string $references Comma separated references, possibly empty.
+     * @return string
+     */
+    private static function notice(int $cmid, int $submissionid, string $references): string {
+        if ($references === '') {
+            return get_string('skippedfiles_generic', 'local_assign_ai');
+        }
+        $files = self::submission_files($cmid, $submissionid);
+        $names = [];
+        foreach (explode(',', $references) as $reference) {
+            $names[] = self::file_name($files, $reference);
+        }
+        return get_string('skippedfiles_notice', 'local_assign_ai', implode(', ', $names));
     }
 
     /**

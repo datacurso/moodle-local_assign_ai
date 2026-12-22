@@ -156,6 +156,8 @@ final class skipped_files_test extends \advanced_testcase {
 
         $this->assertSame(['attachment-2.xlsx'], $listed['skipped_files']);
         $this->assertSame([], $scalar['skipped_files']);
+        $this->assertFalse($listed['unread_attachments']);
+        $this->assertTrue($scalar['unread_attachments']);
     }
 
     /**
@@ -220,6 +222,59 @@ final class skipped_files_test extends \advanced_testcase {
         $expected = get_string('error_unreadable_file', 'local_assign_ai') . ' ' . $this->notice('marks sheet.xlsx');
         $this->assertSame($expected, request_limit::reason_text($record->errormessage));
         $this->assertSame('unreadable', send_error_digest::classify_kind($record));
+    }
+
+    /**
+     * The details window and the progress poller receive the same notice as the review table.
+     */
+    public function test_details_and_progress_return_the_notice(): void {
+        $this->fake_ai_client(['reply' => 'ok', 'grade' => 5, 'skipped_files' => ['attachment-2.xlsx']]);
+        [$assign, $student, $record] = $this->review_two_files(false);
+        $cmid = (int) $assign->get_course_module()->id;
+        $this->setAdminUser();
+
+        $details = external\get_details::execute((int) $assign->get_course()->id, $cmid, (int) $student->id);
+        $details = \core_external\external_api::clean_returnvalue(external\get_details::execute_returns(), $details);
+        $progress = external\get_progress::execute([(int) $record->id]);
+        $progress = \core_external\external_api::clean_returnvalue(external\get_progress::execute_returns(), $progress);
+
+        $this->assertSame($this->notice('marks sheet.xlsx'), $details['notice']);
+        $this->assertSame($this->notice('marks sheet.xlsx'), $progress[0]['notice']);
+    }
+
+    /**
+     * The grader is told when an automatic grade is held because of a file that was not read.
+     */
+    public function test_held_autograde_notifies_the_grader(): void {
+        $this->fake_ai_client(['reply' => 'ok', 'grade' => 5, 'skipped_files' => ['attachment-2.xlsx']]);
+        $sink = $this->redirectMessages();
+
+        $this->review_two_files(true);
+
+        $messages = array_values(array_filter(
+            $sink->get_messages(),
+            fn($message) => $message->component === 'local_assign_ai'
+        ));
+        $this->assertCount(1, $messages);
+        $this->assertSame('gradingfailed', $messages[0]->eventtype);
+        $this->assertStringStartsWith('AI grade waiting for your review', $messages[0]->subject);
+        $this->assertStringContainsString($this->notice('marks sheet.xlsx'), $messages[0]->fullmessage);
+    }
+
+    /**
+     * A report of skipped files that matches nothing sent still means something was not read.
+     */
+    public function test_unknown_skipped_names_hold_the_autograde_with_a_generic_notice(): void {
+        $this->fake_ai_client(['reply' => 'ok', 'grade' => 5, 'skipped_files' => ['evil.txt']]);
+
+        [$assign, $student, $record] = $this->review_two_files(true);
+
+        $this->assertSame(assign_submission::STATUS_PENDING, $record->status);
+        $this->assertSame(
+            get_string('skippedfiles_generic', 'local_assign_ai'),
+            request_limit::reason_text($record->errormessage)
+        );
+        $this->assertFalse($assign->get_user_grade($student->id, false));
     }
 
     /**

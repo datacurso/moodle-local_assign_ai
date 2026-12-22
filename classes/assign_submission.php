@@ -315,6 +315,8 @@ class assign_submission {
             $config = assignment_config::get($this->assigninstance->id);
             if ($notice === null && $record && !empty($config) && !empty($config->graderid)) {
                 feedback_applier::apply_ai_feedback($this->assign, $record, $config->graderid);
+            } else if ($notice !== null && $record) {
+                self::notify_grader($record, 'autogradeheld_subject', 'autogradeheld_body');
             }
         } catch (\Throwable $e) {
             $recorddata = (object) [
@@ -1125,7 +1127,8 @@ class assign_submission {
             (int) $this->submission->id,
             $this->sentfiles,
             $response['skipped_files'] ?? [],
-            $errorcode
+            $errorcode,
+            !empty($response['unread_attachments'])
         );
     }
 
