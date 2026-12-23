@@ -1,3 +1,39 @@
+## [2.0.3] - 2026-12-23
+
+**Compatibility note:** This version is compatible from **Moodle 5.0** to **Moodle 5.3**.
+
+Brings release 1.2.6 of the Moodle 4.5 line to the Moodle 5.0 to 5.3 line.
+
+Request limit v2, privacy fixes and clearer messages when the AI usage limit is reached. The AI provider now words the refusals in plain language and tells the moment to try again as "today at 9:03 PM", "tomorrow at 8:00 AM" or "on Monday 21 December at 8:00 AM", in the time zone and language of the user, without the year.
+
+### Changed
+
+- The attachments are sent to the AI service under neutral file names (`attachment-<n>.<ext>`), so a file name no longer carries the name of the student (`attachment_redaction_test::test_attachment_names_are_replaced_by_neutral_names`)
+- When the request carries submission text or files, it includes `redaction_terms` with the names of the student, only so that the service can hide them; a service that does not know the field ignores it. The plugin does not log or store them. Images, scanned pages, pictures inside documents, audio and video are not redacted; spreadsheets are sent only when the service can convert and redact them; archives and unreadable files are not sent to the AI model (`attachment_redaction_test::test_terms_are_the_names_of_the_student_only`, `attachment_redaction_test::test_review_sends_neutral_names_and_terms`, `attachment_redaction_test::test_redaction_terms_are_sent_with_online_text_only`)
+- Compound names are hidden part by part (each word and hyphen part, particles excepted; one-character names inside the full name), within the service limit of 50 terms (`attachment_redaction_test`).
+- No automatic grade is published when the service does not confirm that the names were hidden (`redaction_applied`), or hid more than 10 matches plus one per 200 characters of work (`redaction_count`); the teacher is told where unread files are told, and "Approve all" says how many approved reviews were not redacted. Stored notices no longer carry activity or submission ids, and skipped files are matched by their number (`skipped_files_test`, `approve_all_pending_test`).
+- The review page, the log and the history name the attachments the AI could not read. With automatic grading such a result is left pending for the teacher and no grade is published. Only file positions and content hashes are stored. The details window and the grading page (when the suggestion is injected) show the same notice, also for a review that finishes without reloading the page; "Approve all" leaves those reviews pending and says how many, and the grader is notified when an automatic grade is held. If the service reports skipped files whose names were not sent, a notice without names is used (`skipped_files_test`, `approve_all_pending_test::test_execute_leaves_reviews_with_skipped_files_pending`, Behat `skipped_files.feature`)
+- The Privacy API declaration, in every language pack, states that the names are sent for redaction only and not kept
+
+### Fixed
+
+- The state of a finished review and the "Approve all" notice say to use Grade when the assignment has its feedback comments disabled, where there is no details button to open
+- The `[STUDENT_NAME]`, `[COURSE]` and `[ASSIGNMENT]` placeholders are restored in the rubric and marking guide comments too, not only in the feedback message (`attachment_redaction_test::test_placeholder_is_restored_in_advanced_grading_comments`)
+- The notice to teachers about a generation put on hold by the request limit, and the reason shown on the waiting row, tell the moment as the AI Provider words it ("today at", "tomorrow at" or the weekday and date), without the year; with a provider without that helper they keep the full date (`request_limit_test::test_wait_notice_tells_the_time_in_the_short_format_of_the_provider`)
+- The wait notice and the reason shown on a row that waits for the request limit use the language and the time zone of the person who reads them, not those of the background process. The notice is built for each recipient; the row now stores the moment (`limitwait:<unix time>`) and the review page, the log and the progress service write the text when they show it. Rows already stored as text are shown as they are (`request_limit_test::test_wait_notice_uses_the_language_and_time_zone_of_the_teacher`, `request_limit_test::test_stored_wait_reason_is_rendered_for_the_viewer`, `request_limit_test::test_reason_text_keeps_rows_stored_as_text`, `get_progress_test::test_waiting_reason_is_written_for_the_caller`)
+- A license over its site limit (`request_site_limit_reached`) and a refused signature (`request_signature_invalid`) are terminal failures: the automatic retry task no longer spends its retries on them (`payload_limit_and_review_failures_test::test_provider_refusals_that_waiting_does_not_fix_are_not_retried`)
+- A request refused because the request counter of the Datacurso services could not decide (`request_limit_unavailable`) is put back for five minutes like a request in progress, without telling the teachers, instead of failing and being retried with growing waits. A license over its site limit and a refused signature do not pass with time, so they keep failing like any other error with the provider message (`request_limit_test::test_request_counter_unavailable_is_a_refusal_with_a_short_wait`)
+- The request limit is charged to the teacher who asks for the review, or to the configured grader for the automatic grading, instead of the cron administrator, so the whole site no longer shares one quota. The payload keeps the pseudonym of the user (LAA-PRIV-004): the real id never leaves the site, the call is made as the charged user (`request_limit::run_as()`) (`request_limit_test::test_autograde_is_charged_to_the_grader_not_the_cron_user`, `request_limit_test::test_review_is_charged_to_the_teacher_who_asked`)
+- A request refused by the request limit is not a failure any more. "Review all" stops at the first refusal and leaves the rest of the rows queued with the text "waiting for limit" (they are no longer marked as failed); the automatic grading, the single review and the deferred queue wait for the moment the window ends instead of spending the three automatic retries in 15 minutes, and the deferred queue no longer marks a refused submission as processed. The grader gets one notification per assignment and window (`request_limit_test::test_review_all_stops_at_the_first_refusal_and_leaves_the_rest_waiting`, `request_limit_test::test_refused_autograde_waits_and_puts_the_task_back_at_the_reset`, `request_limit_test::test_refused_review_waits_and_is_not_retried_inside_the_window`, `request_limit_test::test_deferred_queue_does_not_mark_a_refused_item_processed`)
+- The time to retry that the service gives is trusted only between 30 seconds and one day ahead, so a damaged value cannot postpone a review for years. With no reviewer and no configured grader the request is charged to the student and the transfer event has no actor (`request_limit_test`)
+- Queueing a review again clears the previous error of the row.
+
+### Documentation
+
+- README: the request limit of the AI provider applies by default to this plugin (100 requests per user per hour); the administrator can lower it, and the AI service enforces the default as a maximum.
+
+- Requires `aiprovider_datacurso` 2026121801 (release 2.5.1).
+
 ## [2.0.2] - 2026-12-15
 
 **Compatibility note:** This version is compatible from **Moodle 5.0** to **Moodle 5.3**.

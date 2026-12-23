@@ -97,6 +97,8 @@ final class submission_observer_test extends \advanced_testcase {
                 enabled: true,
                 config: ['licensekey' => 'phpunit-license-key'],
             );
+            // Saving an instance queues its registration, which would consume the mocked answers of these tests.
+            $DB->delete_records('task_adhoc', ['component' => 'aiprovider_datacurso']);
         }
     }
 
@@ -110,7 +112,9 @@ final class submission_observer_test extends \advanced_testcase {
      * @return void
      */
     private function mock_ai_pipeline(string $answerbody): void {
-        \curl::mock_response($answerbody);
+        // A current service confirms that it hid the student's names.
+        $answer = json_decode($answerbody, true);
+        \curl::mock_response(is_array($answer) ? json_encode($answer + ['redaction_applied' => true]) : $answerbody);
     }
 
     /**

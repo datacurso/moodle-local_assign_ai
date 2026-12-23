@@ -94,6 +94,8 @@ final class assign_submission_test extends \advanced_testcase {
                 enabled: true,
                 config: ['licensekey' => 'phpunit-license-key'],
             );
+            // Saving an instance queues its registration, which would consume the mocked answers of these tests.
+            $DB->delete_records('task_adhoc', ['component' => 'aiprovider_datacurso']);
         }
     }
 
@@ -107,7 +109,9 @@ final class assign_submission_test extends \advanced_testcase {
      * @return void
      */
     private function mock_ai_pipeline(string $answerbody): void {
-        \curl::mock_response($answerbody);
+        // A current service confirms that it hid the student's names.
+        $answer = json_decode($answerbody, true);
+        \curl::mock_response(is_array($answer) ? json_encode($answer + ['redaction_applied' => true]) : $answerbody);
     }
 
     /**
@@ -123,6 +127,7 @@ final class assign_submission_test extends \advanced_testcase {
             'grade' => $grade,
             'rubric' => null,
             'assessment_guide' => null,
+            'redaction_applied' => true,
         ]));
     }
 
@@ -797,7 +802,8 @@ final class assign_submission_test extends \advanced_testcase {
         $spy->method('request')->willReturnCallback(
             function (string $method, string $path, array $body = []) use (&$captured): array {
                 $captured = $body;
-                return ['reply' => 'Spy feedback', 'grade' => 7, 'rubric' => null, 'assessment_guide' => null];
+                return ['reply' => 'Spy feedback', 'grade' => 7, 'rubric' => null, 'assessment_guide' => null,
+                    'redaction_applied' => true];
             }
         );
         // Bind the fake pseudonymiser so the expected token does not depend on the provider version.
