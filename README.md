@@ -15,7 +15,7 @@ This system does not replace teacher judgment — it acts as an assistant, suppo
 
 **IMPORTANT**: This plugin will not function unless the "DataCurso AI Provider" plugin is installed and licensed.
 
-**Privacy**: what is sent to the AI service, how it is minimised and pseudonymised, is documented in [_docs/privacy.md](./_docs/privacy.md).
+**Privacy**: what is sent to the AI service, how it is minimised and pseudonymised, is documented in [_docs/privacy.md](./_docs/privacy.md). Attached files are sent under neutral names. The student's names are sent with the submission text or files only so that the service can hide them, together with e-mail addresses written in the text, and are not kept. Usernames and ID numbers written in the text are not hidden. If the service does not confirm that the names were hidden, or hides unusually much, no automatic grade is published and the teacher is told. Images, scanned pages, pictures inside documents, audio and video are not redacted; spreadsheets are redacted when the service can convert them and left out otherwise; archives and unreadable files are not sent to the AI model. The review page names the files left out and no automatic grade is published.
 ## Installation via uploaded ZIP file
 
 1. Log in to your Moodle site as an administrator and go to Site `Administration > Plugins > Install Plugins`.
@@ -112,3 +112,9 @@ Below is the general workflow:
    The final view shows the full AI-generated textual feedback alongside the corresponding grade. This allows the teacher to see how the AI justified its evaluation based on the assignment’s learning criteria.
 
    ![Grade_view_feedback](./_docs/images/local_assign_ai_grade_view_feedback.png)
+
+## Request limit
+
+The Datacurso AI service counts the requests of every user. For this plugin the limit is **on by default: 100 requests per user per hour**, counted per teacher: the teacher who asks for a review, or the grader configured in the assignment for the automatic grading. The student never uses the quota. The site administrator can lower the value in the settings of the AI provider (Datacurso). The AI service enforces the default as a maximum: a higher value, or the limit switched off in Moodle, has no effect, and only DataCurso support can raise it for a site. What the administrator can switch off there is the "one request at a time" rule.
+
+When the limit is reached nothing fails: "Review all" stops, the rows left show the status "waiting for limit", and they are sent again automatically when the window ends. The grader receives one notification per assignment and window.

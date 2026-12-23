@@ -39,6 +39,19 @@ the placeholder are plugin-owned; the token comes from the provider's shared hel
 show the payload as it is actually sent. See [privacy.md](./privacy.md) for the justification of
 each field.
 
+Each entry of `submission_files` carries a neutral name. When there is submission text or a file,
+`redaction_terms` lists the names the service must hide. The response may carry `skipped_files`, the
+neutral names of the attachments the service did not send to the model:
+
+```json
+{
+  "submission_files": [
+    {"filename": "attachment-1.docx", "mimetype": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "content_base64": "..."}
+  ],
+  "redaction_terms": ["María Pérez", "Pérez María", "María", "Pérez"]
+}
+```
+
 ### Simple grading payload
 
 ```json
@@ -54,6 +67,7 @@ each field.
   "student_name": "[STUDENT_NAME]",
   "submission_assign": "Student submission text",
   "submission_files": [],
+  "redaction_terms": [],
   "maximum_grade": 100,
   "prompt": "Additional grading instructions written by the teacher",
   "lang": "en"
@@ -98,6 +112,7 @@ When the assignment uses a rubric, `rubric` is populated and `assessment_guide` 
   "student_name": "[STUDENT_NAME]",
   "submission_assign": "Student submission text",
   "submission_files": [],
+  "redaction_terms": [],
   "maximum_grade": 100,
   "prompt": "Additional grading instructions written by the teacher",
   "lang": "en"
@@ -144,6 +159,7 @@ When the assignment uses a marking guide, `assessment_guide` is populated and `r
   "student_name": "[STUDENT_NAME]",
   "submission_assign": "Student submission text",
   "submission_files": [],
+  "redaction_terms": [],
   "maximum_grade": 100,
   "prompt": "Additional grading instructions written by the teacher",
   "lang": "en"

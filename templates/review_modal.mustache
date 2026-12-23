@@ -23,12 +23,16 @@
     {
         "message": "This is an example AI-generated review message.",
         "token": "exampletoken123",
+        "notice": "The AI could not read these files and did not consider them: data.xlsx.",
         "savelabel": "Save",
         "saveapprovelabel": "Save and Approve"
     }
 }}
 
 <div class="local-assign-ai-modal">
+    {{#notice}}
+    <div class="alert alert-warning" role="alert">{{notice}}</div>
+    {{/notice}}
     <textarea id="airesponse-edit" class="form-control" rows="8">{{message}}</textarea>
 
     {{#canchangestatus}}

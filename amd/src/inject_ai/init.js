@@ -33,6 +33,34 @@ import { normalizeString } from './normalize_string';
 let activerunid = 0;
 let activecleanup = null;
 
+const NOTICE_REGION = 'local-assign-ai-notice';
+
+/**
+ * Removes the notice left for a previously graded student.
+ */
+const removeNotice = () => {
+    document.querySelectorAll('[data-region="' + NOTICE_REGION + '"]').forEach((node) => node.remove());
+};
+
+/**
+ * Shows, above the grading form, what the teacher has to check by hand before saving the grade.
+ *
+ * @param {string} notice Plain text returned by the service; never interpreted as HTML.
+ */
+const showNotice = (notice) => {
+    const form = document.querySelector('[data-region="grade"] form');
+    if (!notice || !form || form.querySelector('[data-region="' + NOTICE_REGION + '"]')) {
+        return;
+    }
+
+    const alert = document.createElement('div');
+    alert.className = 'alert alert-warning';
+    alert.setAttribute('role', 'alert');
+    alert.dataset.region = NOTICE_REGION;
+    alert.textContent = notice;
+    form.prepend(alert);
+};
+
 const parseInjectionData = (data) => {
     const message = data.message ?? data.reply ?? '';
     const rubricResponse = data.rubric_response ?? data.rubric ?? null;
@@ -213,6 +241,7 @@ export const init = async ({ userid, assignmentid, courseid }) => {
     if (activecleanup) {
         activecleanup();
     }
+    removeNotice();
 
     const runid = ++activerunid;
     let intervalid = 0;
@@ -274,6 +303,8 @@ export const init = async ({ userid, assignmentid, courseid }) => {
             cleanup();
             return;
         }
+
+        showNotice(cachedData.notice);
 
         const rootInfo = resolveGradingRoot();
         const gradingRoot = rootInfo.root;
