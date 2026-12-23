@@ -1,4 +1,8 @@
-## [Unreleased]
+## [1.2.6] - 2026-12-23
+
+**Compatibility note:** This version is compatible only with **Moodle 4.5**.
+
+Request limit v2, privacy fixes and clearer messages when the AI usage limit is reached. The AI provider now words the refusals in plain language and tells the moment to try again as "today at 9:03 PM", "tomorrow at 8:00 AM" or "on Monday 21 December at 8:00 AM", in the time zone and language of the user, without the year.
 
 ### Changed
 
@@ -13,14 +17,6 @@
 
 - The state of a finished review and the "Approve all" notice say to use Grade when the assignment has its feedback comments disabled, where there is no details button to open
 - The `[STUDENT_NAME]`, `[COURSE]` and `[ASSIGNMENT]` placeholders are restored in the rubric and marking guide comments too, not only in the feedback message (`attachment_redaction_test::test_placeholder_is_restored_in_advanced_grading_comments`)
-
-
-## [1.2.6] - 2026-12-18
-
-Request limit v2, privacy fixes and clearer messages when the AI usage limit is reached. The AI provider now words the refusals in plain language and tells the moment to try again as "today at 9:03 PM", "tomorrow at 8:00 AM" or "on Monday 21 December at 8:00 AM", in the time zone and language of the user, without the year.
-
-### Fixed
-
 - The notice to teachers about a generation put on hold by the request limit, and the reason shown on the waiting row, tell the moment as the AI Provider words it ("today at", "tomorrow at" or the weekday and date), without the year; with a provider without that helper they keep the full date (`request_limit_test::test_wait_notice_tells_the_time_in_the_short_format_of_the_provider`)
 - The wait notice and the reason shown on a row that waits for the request limit use the language and the time zone of the person who reads them, not those of the background process. The notice is built for each recipient; the row now stores the moment (`limitwait:<unix time>`) and the review page, the log and the progress service write the text when they show it. Rows already stored as text are shown as they are (`request_limit_test::test_wait_notice_uses_the_language_and_time_zone_of_the_teacher`, `request_limit_test::test_stored_wait_reason_is_rendered_for_the_viewer`, `request_limit_test::test_reason_text_keeps_rows_stored_as_text`, `get_progress_test::test_waiting_reason_is_written_for_the_caller`)
 - A license over its site limit (`request_site_limit_reached`) and a refused signature (`request_signature_invalid`) are terminal failures: the automatic retry task no longer spends its retries on them (`payload_limit_and_review_failures_test::test_provider_refusals_that_waiting_does_not_fix_are_not_retried`)
