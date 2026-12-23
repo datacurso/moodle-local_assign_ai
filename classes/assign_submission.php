@@ -21,6 +21,10 @@ use local_assign_ai\config\assignment_config;
 use local_assign_ai\grading\advanced_grading;
 use local_assign_ai\grading\feedback_applier;
 use local_assign_ai\local\activity_access;
+use local_assign_ai\local\redaction_terms;
+use local_assign_ai\local\review_notice;
+use local_assign_ai\local\request_limit;
+use local_assign_ai\local\skipped_files;
 use stdClass;
 
 /**
@@ -83,6 +87,9 @@ class assign_submission {
         'error_rubricmismatch',
     ];
 
+    /** Error codes (component aiprovider_datacurso) that waiting never fixes: the license or the signature is refused. */
+    private const TERMINAL_PROVIDER_ERROR_CODES = ['request_site_limit_reached', 'request_signature_invalid'];
+
     /**
      * Statuses considered "active" (still part of the review pipeline, not yet frozen as history).
      *
@@ -115,6 +122,12 @@ class assign_submission {
      * where build_payload falls back to the configured graderid.
      */
     private ?int $reviewerid = null;
+
+    /** @var \stored_file[] Files of the last request, in the order sent. */
+    private array $sentfiles = [];
+
+    /** @var int Times the work of this submission was already put back because of the request limit. */
+    private int $limitwaits = 0;
 
     /** @var stdClass Submission record from {assign_submission}. */
     private stdClass|false $submission;
@@ -173,30 +186,52 @@ class assign_submission {
     }
 
     /**
+     * Tell how many times this work was already put back because of the request limit.
+     *
+     * @param int $waits Number of times.
+     */
+    public function set_limit_waits(int $waits): void {
+        $this->limitwaits = max(0, $waits);
+    }
+
+    /**
+     * User the AI provider charges the request of this submission to.
+     *
+     * The teacher who asked for the review, else the configured grader (autograde), else the student. The
+     * limit is per teacher, never the cron administrator and never shared by the whole site.
+     *
+     * @return int
+     */
+    public function get_charged_userid(): int {
+        $config = assignment_config::get_effective((int) $this->assigninstance->id);
+        return (int) ($this->reviewerid ?: ($config->graderid ?? 0) ?: $this->user->id);
+    }
+
+    /**
      * Processes a submission against AI logic depending on autograde configuration.
      *
      * When autograde is enabled, sends the payload to the AI provider, stores the
      * pending record with the AI response, and applies the feedback (grade/comments).
      * Otherwise, only creates a pending record for later manual review.
      *
-     * @return void
+     * @return int|null Moment the work must be tried again when the request limit refused it, otherwise null.
      */
-    public function process_submission_ai(): void {
+    public function process_submission_ai(): ?int {
         global $DB;
 
         if (!$this->submission || !$this->user) {
-            return;
+            return null;
         }
 
         // Only process submitted attempts.
         if ($this->submission->status !== ASSIGN_SUBMISSION_STATUS_SUBMITTED) {
-            return;
+            return null;
         }
 
         $assignment = $this->assigninstance;
         $cmid = $this->assign->get_course_module()->id;
         if (!assignment_config::is_ai_enabled_for_assignment((int)$assignment->id, (int)$this->user->id)) {
-            return;
+            return null;
         }
 
         if (!assignment_config::is_autograde_enabled($this->assign, (int)$this->user->id)) {
@@ -213,14 +248,16 @@ class assign_submission {
                 'grade' => null,
                 'rubric_response' => null,
                 'status' => self::STATUS_INITIAL,
+                'errormessage' => null,
             ];
             self::upsert_attempt_record($record);
-            return;
+            return null;
         }
 
         // Capture any error across the whole pipeline (payload/files, AI call, response
         // parsing, record creation and feedback application) into the log.
         $recordid = null;
+        $response = [];
         try {
             // A delayed autograde can run after the student left the course: do not send it.
             $this->require_active_student();
@@ -263,17 +300,25 @@ class assign_submission {
                 'rubric_response' => $rubricresponse,
                 'assessment_guide_response' => $assessmentguideresponse,
                 'status' => self::STATUS_APPROVED,
+                'errormessage' => null,
             ];
+            // A grade the teacher has something to check about is never published on its own.
+            $notice = $this->review_notice($response);
+            if ($notice !== null) {
+                $record->status = self::STATUS_PENDING;
+                $record->errormessage = $notice;
+            }
             $recordid = self::upsert_attempt_record($record);
 
             $record = $DB->get_record('local_assign_ai_pending', ['id' => $recordid]);
             $config = assignment_config::get($this->assigninstance->id);
-            if ($record && !empty($config) && !empty($config->graderid)) {
+            if ($notice === null && $record && !empty($config) && !empty($config->graderid)) {
                 feedback_applier::apply_ai_feedback($this->assign, $record, $config->graderid);
+            } else if ($notice !== null && $record) {
+                self::notify_grader($record, 'autogradeheld_subject', 'autogradeheld_body');
             }
         } catch (\Throwable $e) {
-            // If a record was already created, mark it failed; otherwise create a failed one.
-            self::register_failure($e, $recordid, $recordid ? null : (object) [
+            $recorddata = (object) [
                 'courseid' => $this->course->id,
                 'assignmentid' => $cmid,
                 'userid' => $this->user->id,
@@ -283,8 +328,62 @@ class assign_submission {
                 'title' => $assignment->name,
                 'message' => null,
                 'grade' => null,
-            ]);
+            ];
+            // The request limit is not a failure: keep the row waiting and try again when the window ends.
+            $resetat = $this->wait_for_limit($e, $recordid, $recorddata);
+            if ($resetat !== null) {
+                return $resetat;
+            }
+            // If a record was already created, mark it failed; otherwise create a failed one.
+            $stored = $this->review_notice($response, $e);
+            self::register_failure($e, $recordid, $recordid ? null : $recorddata, $stored);
         }
+        return null;
+    }
+
+    /**
+     * Keep the work of this submission waiting when the request limit refused it.
+     *
+     * The row stays queued (not failed) with the time it will be tried again, the grader is told once, and
+     * the caller receives the moment to put the work back. After {@see request_limit::MAX_WAITS} the error
+     * is treated as a normal failure so it cannot wait for ever.
+     *
+     * @param \Throwable $e The error of the AI call.
+     * @param int|null $pendingid Existing pending record, if any.
+     * @param stdClass|null $recorddata Data to create the record when none exists yet.
+     * @return int|null Unix time to try again, or null when this is not a limit wait.
+     */
+    private function wait_for_limit(\Throwable $e, ?int $pendingid, ?stdClass $recorddata = null): ?int {
+        $resetat = request_limit::refusal_reset_time($e, $this->get_charged_userid());
+        if ($resetat === null || $this->limitwaits >= request_limit::MAX_WAITS) {
+            return null;
+        }
+
+        $waiting = [
+            'status' => self::STATUS_QUEUED,
+            'errormessage' => request_limit::wait_reason($resetat),
+        ];
+        if ($pendingid) {
+            self::update_pending_submission($pendingid, $waiting);
+        } else if ($recorddata !== null) {
+            foreach ($waiting as $key => $value) {
+                $recorddata->$key = $value;
+            }
+            self::upsert_attempt_record($recorddata);
+        }
+
+        if (request_limit::is_passing($e)) {
+            return $resetat;
+        }
+
+        $assignmentid = (int) ($recorddata->assignmentid ?? $this->assign->get_course_module()->id);
+        request_limit::notify_once(
+            (int) ($this->reviewerid ?: $this->get_charged_userid()),
+            $assignmentid,
+            (string) $this->assigninstance->name,
+            $resetat
+        );
+        return $resetat;
     }
 
     /**
@@ -298,9 +397,9 @@ class assign_submission {
      *  - The user must have a submission with status ASSIGN_SUBMISSION_STATUS_SUBMITTED.
      *
      * @param int $pendingid Pending record ID to update in local_assign_ai_pending.
-     * @return void
+     * @return int|null Moment the work must be tried again when the request limit refused it, otherwise null.
      */
-    public function process_submission_ai_review(int $pendingid): void {
+    public function process_submission_ai_review(int $pendingid): ?int {
         global $DB;
 
         // Find existing pending record to update.
@@ -313,7 +412,7 @@ class assign_submission {
                 'status' => self::STATUS_FAILED,
                 'errormessage' => get_string('reviewnotsubmitted', 'local_assign_ai'),
             ]);
-            return;
+            return null;
         }
 
         if (!assignment_config::is_ai_enabled_for_assignment((int)$this->assigninstance->id, (int)$this->user->id)) {
@@ -321,7 +420,7 @@ class assign_submission {
                 'status' => self::STATUS_FAILED,
                 'errormessage' => get_string('reviewaidisabled', 'local_assign_ai'),
             ]);
-            return;
+            return null;
         }
 
         if ($this->submission->status !== ASSIGN_SUBMISSION_STATUS_SUBMITTED) {
@@ -329,11 +428,12 @@ class assign_submission {
                 'status' => self::STATUS_FAILED,
                 'errormessage' => get_string('reviewnotsubmitted', 'local_assign_ai'),
             ]);
-            return;
+            return null;
         }
 
         // Capture any error across the whole pipeline (payload/files, AI call, response
         // parsing and record update) into the log.
+        $response = [];
         try {
             // A student who left the course since the review was queued is not sent to the AI service.
             $this->require_active_student();
@@ -372,12 +472,18 @@ class assign_submission {
                 'rubric_response' => $rubricresponse,
                 'assessment_guide_response' => $assessmentguideresponse,
                 'status' => self::STATUS_PENDING,
-                'errormessage' => null,
+                'errormessage' => $this->review_notice($response),
             ];
             self::update_pending_submission($existing->id, $data);
         } catch (\Throwable $e) {
-            self::register_failure($e, $existing->id);
+            // The request limit is not a failure: the row waits and is tried again when the window ends.
+            $resetat = $this->wait_for_limit($e, (int) $existing->id);
+            if ($resetat !== null) {
+                return $resetat;
+            }
+            self::register_failure($e, $existing->id, null, $this->review_notice($response, $e));
         }
+        return null;
     }
 
     /**
@@ -406,11 +512,12 @@ class assign_submission {
      */
     private function send_to_ai(array $payload): array {
         try {
-            $response = client::send_to_ai(
-                $payload,
-                $this->assign->get_context(),
-                (int) $this->user->id,
-                \local_assign_ai\local\tenant_context::resolve((int) $this->course->id, (int) $this->user->id)
+            // The licence is the one of the tenant of the course, whoever the request is charged to.
+            $tenantid = \local_assign_ai\local\tenant_context::resolve((int) $this->course->id, (int) $this->user->id);
+            // The provider charges the current user, and the payload only carries a pseudonym.
+            $response = request_limit::run_as(
+                $this->get_charged_userid(),
+                fn() => client::send_to_ai($payload, $this->assign->get_context(), (int) $this->user->id, $tenantid)
             );
         } catch (\Throwable $e) {
             $this->log_transfer(event\submission_sent_to_ai::RESULT_FAILURE, self::transfer_errorcode($e));
@@ -502,6 +609,8 @@ class assign_submission {
         }
         return ($e->module === 'local_assign_ai'
                 && in_array($e->errorcode, self::TERMINAL_ERROR_CODES, true))
+            || ($e->module === 'aiprovider_datacurso'
+                && in_array($e->errorcode, self::TERMINAL_PROVIDER_ERROR_CODES, true))
             || self::is_service_payload_rejection($e);
     }
 
@@ -784,15 +893,21 @@ class assign_submission {
      * @param int|null $pendingid Existing pending record to mark as failed, if known.
      * @param stdClass|null $recorddata Data to create a failed record when none exists yet
      *                                  (courseid, assignmentid, userid, title, ...).
+     * @param string|null $stored Value to keep instead of the error text, such as a skipped files notice.
      * @return void
      */
-    public static function register_failure(\Throwable $e, ?int $pendingid = null, ?stdClass $recorddata = null): void {
+    public static function register_failure(
+        \Throwable $e,
+        ?int $pendingid = null,
+        ?stdClass $recorddata = null,
+        ?string $stored = null
+    ): void {
         // Full technical detail goes to the developer log only (protected).
         debugging('local_assign_ai processing failure: ' . $e->getMessage(), DEBUG_DEVELOPER);
 
         // The stored message is teacher-facing (history report, progress bar), so use a
         // sanitised version that never leaks provider/network/internal detail.
-        $uimessage = self::ui_error_message($e);
+        $uimessage = $stored ?? self::ui_error_message($e);
 
         // Retrying cannot fix these: exhaust the automatic retries so the retry task skips the
         // record and the grader is notified right away.
@@ -876,7 +991,7 @@ class assign_submission {
         $a = (object) [
             'assignment' => $record->title,
             'student' => $student ? fullname($student) : $record->userid,
-            'error' => $record->errormessage,
+            'error' => request_limit::reason_text($record->errormessage, $record),
         ];
 
         $message = new \core\message\message();
@@ -919,7 +1034,8 @@ class assign_submission {
         bool $resetretries = false,
         ?int $reviewerid = null
     ): void {
-        $update = ['status' => self::STATUS_QUEUED];
+        // A new queueing clears the previous error (a queued row with a text means waiting for the request limit).
+        $update = ['status' => self::STATUS_QUEUED, 'errormessage' => null];
         if ($resetretries) {
             $update['retries'] = 0;
         }
@@ -951,18 +1067,8 @@ class assign_submission {
             return [];
         }
 
-        $fs = get_file_storage();
-        $context = \context_module::instance($this->assign->get_course_module()->id);
-        $files = $fs->get_area_files(
-            $context->id,
-            'assignsubmission_file',
-            'submission_files',
-            $this->submission->id,
-            'filename',
-            false
-        );
-
-        $files = array_filter($files, static fn($file) => $file->get_filename() !== '.');
+        $files = skipped_files::submission_files((int) $this->assign->get_course_module()->id, (int) $this->submission->id);
+        $this->sentfiles = $files;
 
         // Guard against payloads the AI service or the proxy in front of it would reject (HTTP 413/400):
         // check the stored sizes before reading any content into memory. The per-file check goes
@@ -997,6 +1103,26 @@ class assign_submission {
             ];
         }
         return $result;
+    }
+
+    /**
+     * Value that records what the teacher has to check by hand, or null when there is nothing.
+     *
+     * With an error, only a work flagged for manual grading keeps the notice together with its reason.
+     *
+     * @param array $response Normalised client response.
+     * @param \Throwable|null $error Failure of the review, if any.
+     * @return string|null
+     */
+    private function review_notice(array $response, ?\Throwable $error = null): ?string {
+        $errorcode = '';
+        if ($error !== null) {
+            if (empty($response['needs_review']) || !($error instanceof \moodle_exception)) {
+                return null;
+            }
+            $errorcode = $error->errorcode;
+        }
+        return review_notice::stored_value($this->sentfiles, $response, $errorcode);
     }
 
     /**
@@ -1054,10 +1180,12 @@ class assign_submission {
             'assessment_guide' => $assessmentguide,
             // Consumer for consumption/rate-limit: teacher who triggered the manual review →
             // configured graderid (autograde) → student (last resort, avoids null).
-            'userid' => (string)($this->reviewerid ?: $config->graderid ?: $this->user->id),
+            'userid' => (string) $this->get_charged_userid(),
             'student_name' => fullname($this->user),
             'submission_assign' => self::get_submission_text($this->submission),
             'submission_files' => $this->get_submission_files(),
+            // Names the service must hide inside the files; dropped at the boundary when there are none.
+            'redaction_terms' => redaction_terms::for_user($this->user),
             'maximum_grade' => $maxgrade,
             'prompt' => $config->prompt,
             'lang' => $config->lang,

@@ -19,6 +19,7 @@ namespace local_assign_ai\external;
 defined('MOODLE_INTERNAL') || die();
 
 use local_assign_ai\local\provider_dependency;
+use local_assign_ai\local\review_notice;
 use core_external\external_api;
 use core_external\external_function_parameters;
 use core_external\external_single_structure;
@@ -109,6 +110,7 @@ class get_details extends external_api {
                 'userid' => $params['userid'],
                 'grade' => null,
                 'rubric_response' => null,
+                'notice' => '',
             ];
         }
 
@@ -119,6 +121,7 @@ class get_details extends external_api {
             'grade' => $record->grade,
             'rubric_response' => $record->rubric_response,
             'assessment_guide_response' => $record->assessment_guide_response,
+            'notice' => (string) review_notice::text((string) $record->errormessage, $record),
         ];
     }
 
@@ -135,6 +138,7 @@ class get_details extends external_api {
             'grade' => new external_value(PARAM_FLOAT, 'AI suggested grade', VALUE_OPTIONAL),
             'rubric_response' => new external_value(PARAM_RAW, 'AI rubric response JSON', VALUE_OPTIONAL),
             'assessment_guide_response' => new external_value(PARAM_RAW, 'AI guide response JSON', VALUE_OPTIONAL),
+            'notice' => new external_value(PARAM_TEXT, 'Files the AI could not read, empty when it read all', VALUE_OPTIONAL),
         ]);
     }
 }

@@ -156,6 +156,137 @@ final class approve_all_pending_test extends \externallib_advanced_testcase {
     }
 
     /**
+     * A review whose AI did not read every file is left for the teacher, who is told how many were left out.
+     *
+     * @covers ::execute
+     */
+    public function test_execute_leaves_reviews_with_skipped_files_pending(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $course = $this->getDataGenerator()->create_course();
+        $teacher = $this->getDataGenerator()->create_and_enrol($course, 'editingteacher');
+        $read = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $unread = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $assign = $this->create_instance($course, [
+            'submissiondrafts' => 0,
+            'assignsubmission_onlinetext_enabled' => 1,
+            'assignfeedback_comments_enabled' => 1,
+        ]);
+        $this->add_submission($read, $assign, 'First essay');
+        $this->add_submission($unread, $assign, 'Second essay');
+        $first = $this->create_pending_record($assign, (int) $read->id, 60, 'First feedback');
+        $second = $this->create_pending_record($assign, (int) $unread->id, 70, 'Second feedback');
+        $DB->set_field('local_assign_ai_pending', 'errormessage', 'reviewnotice::f:', ['id' => $second->id]);
+        \core\notification::fetch();
+
+        $this->setUser($teacher);
+        $result = approve_all_pending::execute((int) $course->id, (int) $assign->get_course_module()->id);
+        $result = approve_all_pending::clean_returnvalue(approve_all_pending::execute_returns(), $result);
+
+        $expected = get_string('approveall_skipped', 'local_assign_ai', 1);
+        $this->assertSame(1, $result['approved']);
+        $this->assertSame(1, $result['skipped']);
+        $this->assertSame($expected, $result['message']);
+        $statuses = $DB->get_records_menu('local_assign_ai_pending', null, '', 'id, status');
+        $this->assertSame(assign_submission::STATUS_APPROVED, $statuses[$first->id]);
+        $this->assertSame(assign_submission::STATUS_PENDING, $statuses[$second->id]);
+        $this->assertFalse($assign->get_user_grade($unread->id, false));
+        $notifications = array_map(fn($item) => $item->get_message(), \core\notification::fetch());
+        $this->assertContains($expected, $notifications);
+        $this->resetDebugging();
+    }
+
+    /**
+     * Names that were not hidden do not block the teacher who approves all, who is told about them.
+     *
+     * @covers ::execute
+     */
+    public function test_execute_approves_unredacted_reviews_and_says_so(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $course = $this->getDataGenerator()->create_course();
+        $teacher = $this->getDataGenerator()->create_and_enrol($course, 'editingteacher');
+        $read = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $unread = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $assign = $this->create_instance($course, [
+            'submissiondrafts' => 0,
+            'assignsubmission_onlinetext_enabled' => 1,
+            'assignfeedback_comments_enabled' => 1,
+        ]);
+        $this->add_submission($read, $assign, 'First essay');
+        $this->add_submission($unread, $assign, 'Second essay');
+        $first = $this->create_pending_record($assign, (int) $read->id, 60, 'First feedback');
+        $second = $this->create_pending_record($assign, (int) $unread->id, 70, 'Second feedback');
+        $DB->set_field('local_assign_ai_pending', 'errormessage', 'reviewnotice::n:', ['id' => $second->id]);
+        \core\notification::fetch();
+
+        $this->setUser($teacher);
+        $result = approve_all_pending::execute((int) $course->id, (int) $assign->get_course_module()->id);
+        $result = approve_all_pending::clean_returnvalue(approve_all_pending::execute_returns(), $result);
+
+        $expected = get_string('approveall_unredacted', 'local_assign_ai', 1);
+        $this->assertSame(2, $result['approved']);
+        $this->assertSame(0, $result['skipped']);
+        $this->assertSame($expected, $result['message']);
+        $statuses = $DB->get_records_menu('local_assign_ai_pending', null, '', 'id, status');
+        $this->assertSame(assign_submission::STATUS_APPROVED, $statuses[$first->id]);
+        $this->assertSame(assign_submission::STATUS_APPROVED, $statuses[$second->id]);
+        $notifications = array_map(fn($item) => $item->get_message(), \core\notification::fetch());
+        $this->assertContains($expected, $notifications);
+        $this->resetDebugging();
+    }
+
+    /**
+     * A work the service hid too much of is approved one by one.
+     *
+     * @covers ::execute
+     */
+    public function test_execute_leaves_over_redacted_reviews_pending(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $course = $this->getDataGenerator()->create_course();
+        $teacher = $this->getDataGenerator()->create_and_enrol($course, 'editingteacher');
+        $read = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $unread = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $assign = $this->create_instance($course, [
+            'submissiondrafts' => 0,
+            'assignsubmission_onlinetext_enabled' => 1,
+            'assignfeedback_comments_enabled' => 1,
+        ]);
+        $this->add_submission($read, $assign, 'First essay');
+        $this->add_submission($unread, $assign, 'Second essay');
+        $first = $this->create_pending_record($assign, (int) $read->id, 60, 'First feedback');
+        $second = $this->create_pending_record($assign, (int) $unread->id, 70, 'Second feedback');
+        $DB->set_field('local_assign_ai_pending', 'errormessage', 'reviewnotice::o:', ['id' => $second->id]);
+        \core\notification::fetch();
+
+        $this->setUser($teacher);
+        $result = approve_all_pending::execute((int) $course->id, (int) $assign->get_course_module()->id);
+        $result = approve_all_pending::clean_returnvalue(approve_all_pending::execute_returns(), $result);
+
+        $expected = get_string('approveall_skipped', 'local_assign_ai', 1);
+        $this->assertSame(1, $result['approved']);
+        $this->assertSame(1, $result['skipped']);
+        $this->assertSame($expected, $result['message']);
+        $statuses = $DB->get_records_menu('local_assign_ai_pending', null, '', 'id, status');
+        $this->assertSame(assign_submission::STATUS_APPROVED, $statuses[$first->id]);
+        $this->assertSame(assign_submission::STATUS_PENDING, $statuses[$second->id]);
+        $this->assertFalse($assign->get_user_grade($unread->id, false));
+        $notifications = array_map(fn($item) => $item->get_message(), \core\notification::fetch());
+        $this->assertContains($expected, $notifications);
+        $this->resetDebugging();
+    }
+
+    /**
      * MDL-INT-017: A corrupted record (its user was deleted from the site) does not stop the batch:
      * the remaining pending records still get approved and their grades pushed.
      *

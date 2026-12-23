@@ -55,6 +55,19 @@ final class failure_notification_test extends \advanced_testcase {
         global $DB;
 
         $course = $this->getDataGenerator()->create_course();
+
+        // The plugin caches the settings of an assignment by its id for the whole PHP process and the ids start again
+        // after every test, so each assignment of these tests gets an id no other test uses.
+        static $nextid = 8500;
+        $nextid += 10;
+        $DB->import_record('assign', (object) [
+            'id' => $nextid,
+            'course' => $course->id,
+            'name' => 'filler',
+            'intro' => '',
+            'introformat' => FORMAT_HTML,
+        ]);
+        $DB->get_manager()->reset_sequence('assign');
         $student = $this->getDataGenerator()->create_and_enrol($course, 'student');
         $teacher = $this->getDataGenerator()->create_and_enrol($course, 'editingteacher');
         $instance = $this->getDataGenerator()->create_module('assign', ['course' => $course->id]);
