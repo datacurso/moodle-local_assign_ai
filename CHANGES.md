@@ -1,3 +1,15 @@
+## [1.2.7] - 2026-12-23
+
+**Compatibility note:** This version is compatible only with **Moodle 4.5**.
+
+### Fixed
+
+- LAA-PRIV-004: The privacy declaration of the Datacurso AI service (external location of the Privacy API, in every language pack, and `_docs/privacy.md`) no longer says that the only record the service keeps is a credit counter per reviewing teacher, and no longer refers to a data processing document delivered with the plugin. It names what the service keeps by pseudonym and for how long (the limit counters until their window ends, the requests without a valid signature for 90 days, and the consumption detail, which loses the pseudonym at 90 days and is deleted at 400 days), states that the Datacurso AI Provider erases and exports those records through the Privacy API, and says where access to the credit ledger of the licence shop, or its erasure, is requested (`privacy_external_location_test::test_summary_states_retention_and_location_owner`, `privacy_external_location_test::test_summary_states_the_service_does_not_store_submissions`, `privacy_external_location_test::test_every_language_pack_states_what_the_service_keeps`)
+
+### Documentation
+
+- LAA-PRIV-004: the changes of 1.2.6 that send the attachments under neutral file names, send the names of the student only so that the service can hide them, hold the automatic grade when the hiding is not confirmed and declare all of it in the Privacy API were made for this finding, although only the request limit entry of that version names it
+
 ## [1.2.6] - 2026-12-23
 
 **Compatibility note:** This version is compatible only with **Moodle 4.5**.
