@@ -25,8 +25,8 @@
 defined('MOODLE_INTERNAL') || die();
 
 $plugin->component = 'local_assign_ai';
-$plugin->release = '2.0.3';
-$plugin->version = 2026121801;
+$plugin->release = '2.0.4';
+$plugin->version = 2026122301;
 $plugin->requires = 2025041400; // Moodle 5.0.
 $plugin->maturity = MATURITY_STABLE;
 $plugin->supported = [500, 503];

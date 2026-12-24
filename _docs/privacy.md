@@ -110,18 +110,21 @@ The site does not rewrite the content of the submission, so:
 - The Datacurso AI service **does not store submissions**: the text and files are processed in
   memory for the duration of the request and passed to the external AI model. Its logs keep
   only counts, file types and sizes, and statuses; never the text, file names or student name.
-  The only record kept by pseudonym is a credit counter per licence, site, reviewing teacher and
-  service, written only when a usage limit is active.
+  What the service keeps by pseudonym is held by the token manager: the limit counters until
+  their window ends, the requests without a valid signature for 90 days, and the consumption
+  detail, which loses the pseudonym at 90 days and is deleted at 400 days. The credit ledger of
+  the licence shop is kept while the licence exists.
 - What the external AI model retains is governed by the service's contract with its provider,
   not by this plugin.
 
 ## Provider retention, location and data subject rights
 
 Retention periods, storage locations and the handling of data subject requests on the
-provider side are governed by the Datacurso AI service, not by this plugin. They are
-described in the "Datacurso AI service: data processing, retention and data subject rights"
-document, which is shared by every Datacurso plugin that uses the service and is delivered
-to the institution together with the plugin security and privacy documentation.
+provider side are governed by the Datacurso AI service, not by this plugin. Data Curso LLC
+processes the data on behalf of the site, through the Datacurso AI Provider, which declares
+in its Privacy API metadata what the service keeps and for how long, and erases and exports
+those records. Access to the credit ledger of the licence shop, or its erasure, is requested
+from Datacurso support at https://shop.datacurso.com.
 
 On the Moodle side, the plugin keeps the AI reply, the proposed grade and the related
 identifiers in its own tables; these are fully declared in the Privacy API metadata and are
