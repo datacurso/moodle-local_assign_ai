@@ -25,11 +25,11 @@
 defined('MOODLE_INTERNAL') || die();
 
 $plugin->component = 'local_assign_ai';
-$plugin->release = '1.2.5-wp';
-$plugin->version = 2026121502;
+$plugin->release = '1.2.7-wp';
+$plugin->version = 2026122302;
 $plugin->requires = 2024100700; // Moodle 4.5.
 $plugin->maturity = MATURITY_STABLE;
 $plugin->supported = [405, 405];
 $plugin->dependencies = [
-    'aiprovider_datacurso' => 2026111002,
+    'aiprovider_datacurso' => 2026121802,
 ];

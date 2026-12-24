@@ -69,6 +69,7 @@ class process_ai_queue extends \core\task\scheduled_task {
         $handled = 0;
         $lasttime = 0;
         $lastid = 0;
+        $blocked = [];
 
         while ($handled < self::BATCH_SIZE) {
             // Get the next page of pending items whose time has arrived.
@@ -93,7 +94,7 @@ class process_ai_queue extends \core\task\scheduled_task {
                 $lasttime = (int)$item->timetoprocess;
                 $lastid = (int)$item->id;
 
-                if ($this->process_item($item, $now)) {
+                if ($this->process_item($item, $now, $blocked)) {
                     $handled++;
                 }
             }
@@ -105,9 +106,10 @@ class process_ai_queue extends \core\task\scheduled_task {
      *
      * @param \stdClass $item Row of local_assign_ai_queue.
      * @param int $now Time the run started.
+     * @param int[] $blocked Reset time of the graders refused by the request limit in this run, by tenant and user.
      * @return bool True when the row counts towards the batch.
      */
-    private function process_item(\stdClass $item, int $now): bool {
+    private function process_item(\stdClass $item, int $now, array &$blocked): bool {
         global $DB;
 
         $data = json_decode($item->payload);
@@ -172,7 +174,23 @@ class process_ai_queue extends \core\task\scheduled_task {
                 }
 
                 $submissionprocessor = new \local_assign_ai\assign_submission($userid, $assign);
-                $submissionprocessor->process_submission_ai();
+                // The limit belongs to the licence of the tenant the request is made for.
+                $charged = tenant_context::resolve((int)$course->id, $userid) . ':'
+                    . $submissionprocessor->get_charged_userid();
+                if (isset($blocked[$charged])) {
+                    // This grader already reached the request limit in this run: do not ask again.
+                    $this->defer_item($item, $data, $blocked[$charged]);
+                    return true;
+                }
+
+                $submissionprocessor->set_limit_waits((int) ($data->limitwaits ?? 0));
+                $resetat = $submissionprocessor->process_submission_ai();
+                if ($resetat !== null) {
+                    // Refused by the request limit: the item is not processed, it is tried again at the reset.
+                    $blocked[$charged] = $resetat;
+                    $this->defer_item($item, $data, $resetat);
+                    return true;
+                }
             }
 
             $item->processed = 1;
@@ -182,5 +200,22 @@ class process_ai_queue extends \core\task\scheduled_task {
         }
 
         return $counted;
+    }
+
+    /**
+     * Leave a queue item unprocessed until the request limit window ends.
+     *
+     * @param \stdClass $item Queue row.
+     * @param \stdClass $data Decoded payload of the row.
+     * @param int $resetat Unix time the item is tried again.
+     * @return void
+     */
+    private function defer_item(\stdClass $item, \stdClass $data, int $resetat): void {
+        global $DB;
+
+        $data->limitwaits = (int) ($data->limitwaits ?? 0) + 1;
+        $item->payload = json_encode($data);
+        $item->timetoprocess = $resetat;
+        $DB->update_record('local_assign_ai_queue', $item);
     }
 }

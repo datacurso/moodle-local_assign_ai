@@ -125,7 +125,9 @@ final class process_ai_queue_task_test extends \advanced_testcase {
      * @return void
      */
     private function mock_ai_pipeline(string $answerbody): void {
-        \curl::mock_response($answerbody);
+        // A current service confirms that it hid the student's names.
+        $answer = json_decode($answerbody, true);
+        \curl::mock_response(is_array($answer) ? json_encode($answer + ['redaction_applied' => true]) : $answerbody);
     }
 
     /**
@@ -360,9 +362,9 @@ final class process_ai_queue_task_test extends \advanced_testcase {
 
         // The student of tenant B submits in the course of tenant A; AI is on without autograde, so the row only
         // creates a record for teacher review and never calls the AI service.
-        $this->bump_assign_sequence(7010, $coursea->id);
+        $this->bump_assign_sequence(9010, $coursea->id);
         $assigna = $this->create_instance($coursea, ['assignsubmission_onlinetext_enabled' => 1]);
-        $this->bump_assign_sequence(7020, $courseb->id);
+        $this->bump_assign_sequence(9020, $courseb->id);
         $assignb = $this->create_instance($courseb, ['assignsubmission_onlinetext_enabled' => 1]);
         foreach ([$assigna, $assignb] as $assign) {
             $assignid = (int) $assign->get_instance()->id;

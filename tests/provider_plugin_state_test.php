@@ -62,6 +62,19 @@ final class provider_plugin_state_test extends \advanced_testcase {
         set_config('defaultautograde', 1, 'local_assign_ai');
 
         $course = $this->getDataGenerator()->create_course($categoryid ? ['category' => $categoryid] : []);
+
+        // The plugin caches the settings of an assignment by its id for the whole PHP process and the ids start again
+        // after every test, so each assignment of these tests gets an id no other test uses.
+        static $nextid = 8000;
+        $nextid += 10;
+        $DB->import_record('assign', (object) [
+            'id' => $nextid,
+            'course' => $course->id,
+            'name' => 'filler',
+            'intro' => '',
+            'introformat' => FORMAT_HTML,
+        ]);
+        $DB->get_manager()->reset_sequence('assign');
         $instance = $this->getDataGenerator()->create_module('assign', ['course' => $course->id]);
         $cm = get_coursemodule_from_instance('assign', $instance->id, $course->id, false, MUST_EXIST);
 

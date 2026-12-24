@@ -53,6 +53,7 @@ export const init = () => {
                 // Render Mustache template.
                 const bodyHtml = await Templates.render('local_assign_ai/review_modal', {
                     message: data.message || '',
+                    notice: data.notice || '',
                     courseid,
                     cmid,
                     userid,
