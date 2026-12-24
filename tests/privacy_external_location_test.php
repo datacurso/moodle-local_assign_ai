@@ -75,24 +75,56 @@ final class privacy_external_location_test extends \advanced_testcase {
 
     /**
      * LAA-PRIV-004: The location summary states that retention and storage location are governed by the
-     * Datacurso AI service, as described in its data processing document.
+     * Datacurso AI service, without referring to a document that is not published with the plugin.
      */
     public function test_summary_states_retention_and_location_owner(): void {
         $summary = get_string($this->get_declared_location()->get_summary(), 'local_assign_ai');
 
         $this->assertStringContainsString('retention', $summary);
         $this->assertStringContainsString('location', $summary);
+        $this->assertStringNotContainsString('data processing document', $summary);
     }
 
     /**
-     * LAA-PRIV-004: The location summary states that the service does not store submissions and only
-     * keeps a credit counter per reviewing teacher.
+     * LAA-PRIV-004: The location summary states that the service does not store submissions and names
+     * every record it keeps by pseudonym, with its period, instead of a single credit counter.
      */
     public function test_summary_states_the_service_does_not_store_submissions(): void {
         $summary = get_string($this->get_declared_location()->get_summary(), 'local_assign_ai');
 
         $this->assertStringContainsString('does not store submissions', $summary);
-        $this->assertStringContainsString('credit counter', $summary);
+        $this->assertStringContainsString('limit counters', $summary);
+        $this->assertStringContainsString('requests without a valid signature for 90 days', $summary);
+        $this->assertStringContainsString('consumption detail', $summary);
+        $this->assertStringContainsString('deleted at 400 days', $summary);
+        $this->assertStringNotContainsString('only record', $summary);
+    }
+
+    /**
+     * LAA-PRIV-004: Every language pack states the periods of what the service keeps and where the
+     * licence shop ledger is requested, so no translation keeps the old single-counter statement.
+     */
+    public function test_every_language_pack_states_what_the_service_keeps(): void {
+        global $CFG;
+
+        $key = $this->get_declared_location()->get_summary();
+        $files = glob($CFG->dirroot . '/local/assign_ai/lang/*/local_assign_ai.php');
+        $this->assertNotEmpty($files);
+
+        foreach ($files as $file) {
+            $string = [];
+            include($file);
+            $language = basename(dirname($file));
+
+            $this->assertArrayHasKey($key, $string, "Missing {$key} in {$language}");
+            $this->assertStringContainsString('90', $string[$key], "No 90 day period in {$language}");
+            $this->assertStringContainsString('400', $string[$key], "No 400 day period in {$language}");
+            $this->assertStringContainsString(
+                'https://shop.datacurso.com',
+                $string[$key],
+                "No licence shop address in {$language}"
+            );
+        }
     }
 
     /**
